@@ -7,6 +7,13 @@ id is never removed or reused within major version 1.
 
 ## [Unreleased]
 
+### Added
+
+- **Hour of Ascension** playable prototype (`game/`, served at `/play/`): a two-act roguelike deck-builder with
+  summoning, tap-to-attack and Guard mode, element Wells, snares, round-by-round evolution that branches by
+  infused element, the Trial of the Hour gated by Zodiac Seals, chests, shrines, markets, folklore events and
+  Sovereign bosses that evolve mid-fight. Seeded engine with tests and a balance-checking bot.
+
 ### Changed
 
 - **Vietnamese zodiac.** The Water Buffalo (`buffalo`) replaces the Ox and the Cat (`cat`) replaces

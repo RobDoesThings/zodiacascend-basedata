@@ -1,6 +1,8 @@
 # Zodiac Ascendant: Hour of Ascension — game design
 
-> **Status:** design draft for review, nothing built yet. Working title.
+> **Status:** playable prototype at **/play/** on the Pages site. Working title.
+> Decisions from review (Nov 2026) are folded in below: tap-to-attack with Guard mode and free targeting,
+> MTG-style element Qi with Wells, Zodiac Seals from chests and bosses, evolution resets each fight, 2 acts.
 > A roguelike deck-builder in the Zodiac Ascendant world: you climb through the Twelve Hours,
 > summon beasts into lanes like a trading card game, and watch them **evolve mid-battle, round by round**.
 
@@ -293,10 +295,17 @@ Then we play it, tune the numbers and add Acts 2–3, more Keepers and Trines.
 
 ---
 
-## 14. Open questions for you
+## 14. Decisions (review, Nov 2026) and how the prototype implements them
 
-1. **Turn feel:** beasts attack automatically at end of turn (faster on phones), or you tap each beast to attack (more like Magic: The Gathering)? *This draft says automatic.*
-2. **Sovereign Trial:** keep the Zodiac Seal requirement, or let any beast ascend if it survives long enough?
-3. **Permanent evolution:** should evolved forms carry between fights (as drafted), or reset every fight for a cleaner deck-builder?
-4. **Run length:** 3 acts (about 40 min), or a shorter 2-act run for phone sessions?
-5. **Name:** keep *Hour of Ascension*, or something else?
+| Question | Decision | In the prototype |
+|---|---|---|
+| Turn feel | **Tap each beast to attack**, choose any target, plus a **Guard mode** | No lanes. Tap a beast → Attack (tap an enemy) or switch mode. Guard beasts intercept single-target attacks and subtract DEF; Attack-mode beasts counter for half ATK. Beasts can't attack the turn they're summoned (unless Haste). |
+| Energy | **MTG-style energy** | 2 wild Qi per turn, plus **Wells**: play one per turn (like a land) for +1 Qi of its element every turn that fight. Cards cost element pips (wild Qi can pay any pip) and generic Qi. |
+| Sovereign Trial | **Needs the animal's Zodiac Seal**, from **chests** (with rare cards) and **boss rewards** | A chest row sits mid-act; elites sometimes offer Seals; bosses always offer a choice of Seals. |
+| Permanent evolution | **Resets every fight** | Section 5.3 is dropped. Shrines offer **Attune** instead: switch a Kit card to another element's line. |
+| Run length | **2 acts** for now | Act 1: the Hour of the Buffalo (boss Plowhorn → Gyuurok). Act 2: the Hour of the Horse (boss Galeflank → Umaren). |
+| Name | Hour of Ascension, for now | |
+
+Other prototype details: the Field gives +1 ATK to beasts of its element (it doesn't infuse); the starting Keeper is the
+Warden (70 HP, beasts enter with +2 block); 6 vessel spirits act as potions (hold 3); 5 folklore events; difficulty is tuned
+with a bot (`npm run game:sim`), which wins about half its runs.

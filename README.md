@@ -49,7 +49,13 @@ Options: `--type zodiac|wanderer|spirit|card`, `--only id1,id2`, `--stale` (redo
 
 ## Hour of Ascension (game in design)
 
-A roguelike deck-builder set in this world: summon beasts into lanes, evolve them mid-battle, and climb to a Sovereign boss. See the design draft in [game/DESIGN.md](game/DESIGN.md).
+A roguelike deck-builder set in this world: summon beasts, command them to attack or guard, evolve them mid-battle and climb to the Sovereigns. **Play the prototype at `/play/`** on the Pages site. Design: [game/DESIGN.md](game/DESIGN.md).
+
+```sh
+npm run game:test     # engine tests
+npm run game:sim      # bot plays 200 runs and reports win rates (balance check)
+npm run game:build    # bundles into dist/play/ (also part of npm run build)
+```
 
 ## Licences
 

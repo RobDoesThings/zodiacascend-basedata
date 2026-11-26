@@ -15,9 +15,13 @@
     "drafts": "tsx scripts/build-drafts.ts",
     "art": "tsx scripts/build-art.ts",
     "site": "tsx scripts/build-site.ts",
-    "build": "npm run drafts && npm run art && npm run site",
+    "build": "npm run drafts && npm run art && npm run site && npm run game:build",
     "art:prompts": "tsx scripts/generate-art.ts --prompts-only",
-    "art:ai": "tsx scripts/generate-art.ts"
+    "art:ai": "tsx scripts/generate-art.ts",
+    "game:data": "tsx game/scripts/build-data.ts",
+    "game:build": "npm run game:data && tsx game/scripts/build.ts",
+    "game:test": "npm run game:data && node --import tsx --test game/tests/battle.test.ts game/tests/run.test.ts",
+    "game:sim": "npm run game:data && tsx game/scripts/simulate.ts"
   },
   "devDependencies": {
     "@types/node": "22.9.0",
