@@ -2,3 +2,4 @@ node_modules/
 dist/
 site/.vitepress/cache/
 site/.vitepress/dist/
+game/src/generated/
