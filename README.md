@@ -47,6 +47,10 @@ npm run art:ai -- --dry-run                      # count and cost, no API calls
 
 Options: `--type zodiac|wanderer|spirit|card`, `--only id1,id2`, `--stale` (redo cards whose prompt changed), `--force`, `--concurrency N`. The full set is about 309 images, roughly $12 at $0.04 per image. `BFL_MODEL=flux-pro-1.1-ultra` switches to the higher-resolution model.
 
+## Hour of Ascension (game in design)
+
+A roguelike deck-builder set in this world: summon beasts into lanes, evolve them mid-battle, and climb to a Sovereign boss. See the design draft in [game/DESIGN.md](game/DESIGN.md).
+
 ## Licences
 
 | What | Licence |
