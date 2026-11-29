@@ -104,11 +104,13 @@ export interface Unit {
   block: number;
   keywords: Keyword[];
   mode: "attack" | "guard";
-  /** Ascension gained on the field (player beasts). */
+  /** Qi fed to it this fight (player beasts). Enough Qi makes it evolve. */
   ascension: number;
+  fedThisTurn: number;
+  modeSet: boolean; // its mode was changed this turn
   infusion: Element | null;
   summonedThisTurn: boolean;
-  acted: boolean; // attacked or changed mode this turn
+  acted: boolean; // attacked this turn
   extraAttack: boolean; // pounce
   tempAtk: number;
   statuses: Partial<Record<Status | "charged", number>>;
@@ -160,9 +162,29 @@ export interface LogEntry {
   tone?: "good" | "bad" | "evolve" | "info";
 }
 
+/** A rival Keeper (elite and boss fights): an opponent with HP, a deck and a hand. */
+export interface RivalState {
+  name: string;
+  title: string;
+  hp: number;
+  maxHp: number;
+  deck: string[]; // rival card ids, top of deck last
+  hand: string[];
+  discard: string[];
+  qi: number;
+  maxQi: number;
+}
+
+export type Phase = "main" | "battle";
+
 export interface BattleState {
   round: number;
   turn: "player" | "enemy" | "over";
+  /** Your turn has a Main phase (cards, modes, feeding) and then a Battle phase (attacks). */
+  phase: Phase;
+  /** Keep your hand between turns (campaign mode) instead of discarding it. */
+  keepHand: boolean;
+  rival?: RivalState;
   outcome?: "won" | "lost";
   field: Element;
   keeperHp: number;

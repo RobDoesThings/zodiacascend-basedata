@@ -5,14 +5,15 @@ import { BEASTS, CONTROLS, SPIRITS, cardDef } from "../content.ts";
 import { Rng } from "../rng.ts";
 import type { BattleState, Element } from "../types.ts";
 import {
-  allies, attackBlocker, beastAttack, canPay, effectiveAtk, elementMult, endTurn, enemies, playCard, setMode, trial, trialReady,
+  RIVAL_KEEPER, allies, attackBlocker, beastAttack, canPay, directAttackBlocker, effectiveAtk, elementMult, endTurn, enemies, feed,
+  feedBlocker, playCard, setMode, toBattle,
 } from "./battle.ts";
 import {
   afterBattleAction, availableNodes, chooseEvent, EVENTS, enterNode, finishReward, leaveNode, marketBuy, shrineRemove, shrineRest,
   takeReward, useSpirit, type RunState,
 } from "./run.ts";
 
-/** Plays the player's turn: wells, beasts, techniques, snares, attacks, Trials, then ends the turn. */
+/** Plays the player's turn: Main phase (wells, beasts, snares, techniques, feeding, modes), then Battle. */
 export function botTurn(s: BattleState) {
   const tryPlay = (filter: (id: string) => boolean, target?: () => { uid?: number; element?: Element } | null) => {
     for (const c of [...s.hand]) {
@@ -30,7 +31,6 @@ export function botTurn(s: BattleState) {
   tryPlay((id) => id.startsWith("well-") && (!needed.length || needed.includes(id.slice(5) as Element)));
   tryPlay((id) => id.startsWith("well-"));
   tryPlay((id) => cardDef(id).kind === "beast" && allies(s).length < s.maxUnits);
-  for (const u of allies(s)) if (trialReady(s, u) === "ready") trial(s, u.uid);
   tryPlay((id) => cardDef(id).kind === "snare" && s.snares.length < s.snareSlots);
   tryPlay((id) => { const d = cardDef(id); return d.kind === "technique" && d.target === "enemy"; }, () => (weakestEnemy() ? { uid: weakestEnemy().uid } : null));
   tryPlay((id) => { const d = cardDef(id); return d.kind === "technique" && d.target === "ally"; }, () => {
@@ -38,6 +38,14 @@ export function botTurn(s: BattleState) {
     return a ? { uid: a.uid, element: CONTROLS[a.element] === enemies(s)[0]?.element ? a.element : (Object.keys(CONTROLS) as Element[]).find((e) => CONTROLS[e] === enemies(s)[0]?.element) } : null;
   });
   tryPlay((id) => { const d = cardDef(id); return d.kind === "technique" && (d.target ?? "none") === "none"; });
+  // Feed leftover Qi to the most advanced beasts (element Qi first: it also steers the evolution).
+  for (const u of [...allies(s)].sort((x, y) => y.stage - x.stage || y.ascension - x.ascension)) {
+    for (let i = 0; i < 2; i++) {
+      const kind = ((["wood", "fire", "earth", "metal", "water"] as Element[]).find((e) => s.qi[e] > 0) ?? "wild") as Element | "wild";
+      if (feedBlocker(s, u, kind)) break;
+      feed(s, u.uid, kind);
+    }
+  }
   // Guard when the Keeper is under heavy attack; otherwise attack the best target.
   const incoming = enemies(s).reduce((n, e) => n + (e.intent?.kind === "attack" && e.intent.target === 0 ? e.intent.amount * e.intent.times : 0), 0);
   for (const u of allies(s)) {
@@ -47,9 +55,17 @@ export function botTurn(s: BattleState) {
       continue;
     }
     if (u.mode === "guard" && incoming < s.keeperHp / 4) setMode(s, u.uid, "attack");
+  }
+  toBattle(s);
+  for (const u of allies(s)) {
     for (let i = 0; i < 2; i++) {
-      if (attackBlocker(s, u) || !enemies(s).length || !s.units.includes(u)) break;
-      const target = [...enemies(s)].sort((a, b) => b.hp <= effectiveAtk(s, u) * elementMult(u.element, b.element) ? 1 : a.hp - b.hp)[0];
+      if (s.turn !== "player" || attackBlocker(s, u) || !s.units.includes(u)) break;
+      if (!directAttackBlocker(s)) {
+        beastAttack(s, u.uid, RIVAL_KEEPER);
+        continue;
+      }
+      if (!enemies(s).length) break;
+      const target = [...enemies(s)].sort((a, b) => (a.mode === "guard" ? 0 : 1) - (b.mode === "guard" ? 0 : 1) || (b.hp <= effectiveAtk(s, u) * elementMult(u.element, b.element) ? 1 : a.hp - b.hp))[0];
       beastAttack(s, u.uid, target.uid);
     }
   }

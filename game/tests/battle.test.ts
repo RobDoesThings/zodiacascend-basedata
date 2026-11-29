@@ -2,7 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ANIMALS, BEASTS, CARDS, ENCOUNTERS, LINES, cardDef, kitOf } from "../src/content.ts";
 import {
-  allies, beastAttack, canPay, createBattle, elementMult, endTurn, enemies, playCard, setMode, trial, trialReady,
+  RIVAL_KEEPER, allies, beastAttack, canPay, createBattle, directAttackBlocker, elementMult, endTurn, enemies, feed, feedBlocker,
+  playCard, setMode,
 } from "../src/engine/battle.ts";
 import type { BattleState, CardInstance } from "../src/types.ts";
 
@@ -11,11 +12,11 @@ const card = (id: string): CardInstance => ({ uid: uid++, id });
 const enc = (id: string) => ENCOUNTERS.find((e) => e.id === id)!;
 
 /** A battle whose hand is exactly `hand` (the rest of the deck is filler). */
-function battle(hand: string[], opts: { encounter?: string; seals?: string[]; talismans?: string[]; field?: any } = {}): BattleState {
+function battle(hand: string[], opts: { encounter?: string; seals?: string[]; talismans?: string[]; field?: any; keepHand?: boolean } = {}): BattleState {
   const deck = [...hand.map(card), ...Array.from({ length: 10 }, () => card("spark"))];
   const s = createBattle({
     deck, keeperHp: 60, keeperMaxHp: 60, encounter: enc(opts.encounter ?? "mice"),
-    seals: (opts.seals ?? []) as any, talismans: opts.talismans ?? [], seed: 7, field: opts.field ?? "earth",
+    seals: (opts.seals ?? []) as any, talismans: opts.talismans ?? [], seed: 7, field: opts.field ?? "earth", keepHand: opts.keepHand,
   });
   // Put the wanted cards in hand regardless of shuffle.
   const all = [...s.hand, ...s.draw];
@@ -75,40 +76,95 @@ test("Guard mode beasts intercept single-target attacks aimed at the Keeper", ()
   assert.equal(s.keeperHp, hp, "Keeper took no damage while a beast guarded");
 });
 
-test("Kits evolve after two rounds, into the line of their infused element", () => {
+test("Kits evolve when fed 3 Qi, along the path of the element Qi they drank", () => {
   const rat = kitOf("rat", "water"); // Pipwhisk
-  const s = battle([`beast:${rat}`, "kindle"], { field: "earth" });
+  const s = battle([`beast:${rat}`], { field: "earth" });
   playCard(s, handCard(s, `beast:${rat}`));
   const u = allies(s)[0];
   assert.equal(u.defId, "pipwhisk");
-  // Make the enemies harmless so the test is about evolution.
   for (const e of enemies(s)) { e.atk = 0; e.pattern = [{ kind: "guard", amount: 1 }]; e.intent = { kind: "guard", amount: 1, times: 1 }; }
-  s.qi.wild += 1;
-  assert.equal(playCard(s, handCard(s, "kindle"), { uid: u.uid }), null);
+  s.qi = { wild: 1, wood: 0, fire: 2, earth: 0, metal: 0, water: 0 };
+  assert.equal(feed(s, u.uid, "fire"), null);
   assert.equal(u.infusion, "fire");
-  endTurn(s); // round 1 ends: ascension 1
-  assert.equal(allies(s)[0].stage, 1);
-  endTurn(s); // round 2 ends: ascension 2 → evolves
+  assert.equal(feed(s, u.uid, "fire"), null);
+  assert.match(feed(s, u.uid, "wild") ?? "", /only 2 Qi a turn/);
+  assert.equal(allies(s)[0].stage, 1, "no evolution just for surviving a round");
+  endTurn(s);
+  endTurn(s);
+  assert.equal(allies(s)[0].stage, 1, "rounds alone never evolve a beast");
+  assert.equal(feed(s, u.uid, "wild"), null);
   const evolved = allies(s)[0];
   assert.equal(evolved.stage, 2);
   assert.equal(evolved.defId, LINES[ANIMALS.rat.lines.fire][1], "evolved into the Fire rat Adept");
-  assert.equal(evolved.element, "fire");
   assert.equal(evolved.hp, evolved.maxHp, "heals fully on evolving");
 });
 
-test("the Trial of the Hour needs the animal's Zodiac Seal and enough Ascension", () => {
+test("an Adept needs its Zodiac Seal and 5 Qi to pass the Trial and become a Sovereign", () => {
   const s = battle([`beast:shadecrawl`], { seals: [] });
   s.qi.wild += 3;
   playCard(s, handCard(s, "beast:shadecrawl"));
   const u = allies(s)[0];
-  u.ascension = 3;
-  assert.equal(trialReady(s, u), "need-seal");
-  assert.match(trial(s, u.uid) ?? "", /Zodiac Seal/);
+  s.qi.wild = 5;
+  assert.match(feedBlocker(s, u, "wild") ?? "", /Zodiac Seal/);
   s.seals.push("rat");
-  assert.equal(trialReady(s, u), "ready");
-  s.qi = { wild: 2, wood: 0, fire: 0, earth: 0, metal: 0, water: 0 };
-  assert.equal(trial(s, u.uid), null);
+  u.ascension = 4;
+  assert.equal(feed(s, u.uid, "wild"), null);
   assert.equal(allies(s)[0].defId, "nezrath");
+});
+
+test("phases: cards in Main only; attacking moves the turn into Battle", () => {
+  const horse = kitOf("horse", "fire");
+  const s = battle([`beast:${horse}`, "spark"]);
+  playCard(s, handCard(s, `beast:${horse}`));
+  const h = allies(s)[0];
+  h.hp = h.maxHp = 99; // survive the counterattack
+  assert.equal(s.phase, "main");
+  assert.equal(beastAttack(s, h.uid, enemies(s)[0].uid), null);
+  assert.equal(s.phase, "battle");
+  assert.match(playCard(s, handCard(s, "spark"), { uid: enemies(s)[0]?.uid }) ?? "", /Main phase/);
+  assert.match(setMode(s, h.uid, "guard") ?? "", /Main phase|already attacked/);
+});
+
+test("rival Keepers: no direct attacks while one of their beasts is in Guard mode", () => {
+  const horse = kitOf("horse", "fire");
+  const s = battle([`beast:${horse}`], { encounter: "sickle" });
+  assert.ok(s.rival, "elites are rival Keepers");
+  assert.ok(s.rival!.hand.length > 0, "the rival holds a hand");
+  playCard(s, handCard(s, `beast:${horse}`));
+  const h = allies(s)[0];
+  enemies(s)[0].mode = "guard";
+  assert.match(directAttackBlocker(s) ?? "", /Guard/);
+  assert.match(beastAttack(s, h.uid, RIVAL_KEEPER) ?? "", /Guard/);
+  enemies(s)[0].mode = "attack";
+  const hp = s.rival!.hp;
+  assert.equal(beastAttack(s, h.uid, RIVAL_KEEPER), null);
+  assert.ok(s.rival!.hp < hp, "the direct attack landed");
+});
+
+test("rival fights are won by bringing their Keeper to 0, not by clearing the field", () => {
+  const s = battle(["spark"], { encounter: "moonbiter" });
+  s.units = s.units.filter((u) => u.side !== "enemy");
+  endTurn(s);
+  assert.notEqual(s.outcome, "won");
+  s.rival!.hp = 1;
+  const horse = kitOf("horse", "fire");
+  s.hand.push(card(`beast:${horse}`));
+  s.qi.wild = 3;
+  for (const u of s.units.filter((x) => x.side === "enemy")) u.mode = "attack";
+  playCard(s, s.hand.find((c) => c.id === `beast:${horse}`)!.uid);
+  for (const u of s.units.filter((x) => x.side === "enemy")) u.mode = "attack";
+  assert.equal(beastAttack(s, allies(s)[0].uid, RIVAL_KEEPER), null);
+  assert.equal(s.outcome, "won");
+});
+
+test("campaign hands are kept between turns; roguelike hands are discarded", () => {
+  const kept = battle(["spark", "shield", "infuse"], { keepHand: true });
+  endTurn(kept);
+  assert.ok(kept.hand.length >= 3, "kept hand plus new draws");
+  assert.ok(kept.hand.some((c) => c.id === "infuse"));
+  const fresh = battle(["spark", "shield", "infuse"]);
+  endTurn(fresh);
+  assert.equal(fresh.hand.length, 5);
 });
 
 test("a snare cancels an enemy attack", () => {
@@ -125,6 +181,7 @@ test("a snare cancels an enemy attack", () => {
 
 test("a boss evolves into its Sovereign at half HP", () => {
   const s = battle(["spark"], { encounter: "boss-gyuurok" });
+  assert.ok(s.rival, "bosses are rival Keepers");
   const boss = enemies(s)[0];
   assert.equal(boss.defId, "plowhorn");
   boss.hp = Math.floor(boss.maxHp / 2) + 1;

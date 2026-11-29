@@ -58,12 +58,12 @@ export const CARDS: Record<string, CardDef> = Object.fromEntries(
     // Neutral techniques
     C({ id: "spark", name: "Spark", kind: "technique", rarity: "starter", cost: { generic: 1 }, target: "enemy", effect: [{ kind: "damage", amount: 3 }], text: "Deal 3 to an enemy beast." }),
     C({ id: "shield", name: "Shield", kind: "technique", rarity: "starter", cost: { generic: 1 }, target: "ally", effect: [{ kind: "block", amount: 5 }], text: "Give one of your beasts 5 block." }),
-    C({ id: "infuse", name: "Infuse", kind: "technique", rarity: "starter", cost: { generic: 1 }, target: "ally", effect: [{ kind: "infuse", element: "choose" }, { kind: "ascend", amount: 1 }], text: "Infuse one of your beasts with any element and give it +1 Ascension." }),
+    C({ id: "infuse", name: "Infuse", kind: "technique", rarity: "starter", cost: { generic: 1 }, target: "ally", effect: [{ kind: "infuse", element: "choose" }, { kind: "ascend", amount: 1 }], text: "Infuse one of your beasts with any element and feed it 1 Qi toward evolving." }),
     C({ id: "rally-cry", name: "Rally Cry", kind: "technique", rarity: "common", cost: { generic: 1 }, target: "none", effect: [{ kind: "atk-all", amount: 2 }], text: "Your beasts get +2 ATK this turn." }),
     C({ id: "read-the-hour", name: "Read the Hour", kind: "technique", rarity: "common", cost: { generic: 1 }, target: "none", effect: [{ kind: "draw", amount: 2 }], text: "Draw 2 cards." }),
     C({ id: "incense", name: "Incense for the Hours", kind: "technique", rarity: "uncommon", cost: {}, target: "none", effect: [{ kind: "qi", amount: 2 }, { kind: "lose-hp", amount: 3 }], text: "Gain 2 wild Qi this turn. Your Keeper loses 3 HP.", art: "card:incense-for-the-hours" }),
     C({ id: "hold-the-line", name: "Hold the Line", kind: "technique", rarity: "uncommon", cost: { generic: 2 }, target: "none", effect: [{ kind: "block-all", amount: 4 }], text: "All your beasts gain 4 block.", art: "card:hold-the-line" }),
-    C({ id: "harvest-moon", name: "Harvest Moon", kind: "technique", rarity: "rare", cost: { generic: 2 }, target: "none", effect: [{ kind: "heal-all", amount: 6 }, { kind: "ascend", amount: 1 }], text: "Heal all your beasts 6. They gain +1 Ascension.", art: "card:harvest-moon-rising" }),
+    C({ id: "harvest-moon", name: "Harvest Moon", kind: "technique", rarity: "rare", cost: { generic: 2 }, target: "none", effect: [{ kind: "heal-all", amount: 6 }, { kind: "ascend", amount: 1 }], text: "Heal all your beasts 6 and feed each of them 1 Qi toward evolving.", art: "card:harvest-moon-rising" }),
 
     // Element techniques: each damages an enemy or empowers and infuses an ally.
     C({ id: "thornlash", name: "Thornlash", kind: "technique", rarity: "common", element: "wood", cost: { pips: { wood: 1 } }, target: "enemy", effect: [{ kind: "damage", amount: 3, element: "wood" }, { kind: "status", status: "root", amount: 1 }], text: "Deal 3 Wood damage and Root it (can't attack next turn)." }),
@@ -117,7 +117,7 @@ export interface SpiritDef {
 }
 export const SPIRITS: Record<string, SpiritDef> = Object.fromEntries(
   [
-    { id: "gatecarp", name: "Gatecarp", target: "ally", effect: [{ kind: "ascend", amount: 2 }], text: "Release: one of your beasts gains +2 Ascension." },
+    { id: "gatecarp", name: "Gatecarp", target: "ally", effect: [{ kind: "ascend", amount: 2 }], text: "Release: feed one of your beasts 2 Qi toward evolving." },
     { id: "rain-snail", name: "Rain Snail", target: "none", effect: [{ kind: "heal-all", amount: 5 }], text: "Release: heal all your beasts 5." },
     { id: "shrine-dove", name: "Shrine Dove", target: "none", effect: [{ kind: "skip-enemy-attacks" }], text: "Release: enemies can't attack this round." },
     { id: "needlefin-shoal", name: "Needlefin Shoal", target: "none", effect: [{ kind: "damage-all", amount: 6, element: "metal" }], text: "Release: deal 6 Metal damage to every enemy." },
@@ -145,27 +145,60 @@ export const TALISMANS: Record<string, TalismanDef> = Object.fromEntries(
     { id: "lantern-of-return", name: "Lantern of Return", rarity: "rare", text: "Once per fight, the first of your beasts to be calmed returns to your hand." },
     ...(["wood", "fire", "earth", "metal", "water"] as Element[]).map((e) => ({
       id: `shard-${e}`, name: `${ELEMENT_NAME[e]} Shard`, rarity: "common" as const, element: e,
-      text: `Beasts infused with ${ELEMENT_NAME[e]} need 1 less Ascension to evolve.`,
+      text: `Beasts infused with ${ELEMENT_NAME[e]} need 1 less Qi fed to evolve.`,
     })),
     ...(Object.keys(ANIMAL_GLYPH) as Animal[]).map((a) => ({
       id: `seal-${a}`, name: `Zodiac Seal of the ${a[0].toUpperCase()}${a.slice(1)}`, rarity: "seal" as const, animal: a,
-      text: `Lets your ${a} Adepts take the Trial of the Hour and become Sovereigns.`,
+      text: `Lets your ${a} Adepts be fed past the Trial of the Hour and become Sovereigns.`,
     })),
   ].map((t) => [t.id, t as TalismanDef]),
 );
 
 // ------------------------------------------------------------------ enemies and encounters
+export interface RivalDef {
+  name: string;
+  title: string;
+  hp: number;
+  /** Their deck: "beast:<id>" cards and rival techniques ("rt-…"). */
+  deck: string[];
+}
+
 export interface EncounterDef {
   id: string;
   act: 1 | 2;
   tier: "common" | "elite" | "boss";
-  enemies: string[]; // beast ids
-  pattern?: IntentTemplate[]; // overrides the default for every enemy
+  enemies: string[]; // beast ids on the field when the fight starts
+  pattern?: IntentTemplate[]; // wild packs: overrides the default for every enemy
   boss?: { next: string; phase2: IntentTemplate[] };
+  /** Elite and boss fights are against a rival Keeper. */
+  rival?: RivalDef;
 }
 
 const STANDARD: IntentTemplate[] = [{ kind: "attack" }, { kind: "attack" }, { kind: "guard", amount: 5 }];
 export const DEFAULT_PATTERN = STANDARD;
+
+/** Techniques rival Keepers play. Costs are in the rival's (colourless) Qi. */
+export interface RivalTechnique {
+  id: string;
+  name: string;
+  cost: number;
+  text: string;
+  effect: "rally" | "mend" | "brace" | "spear";
+  amount: number;
+}
+export const RIVAL_TECHNIQUES: Record<string, RivalTechnique> = Object.fromEntries(
+  [
+    { id: "rt-drum", name: "War Drum", cost: 2, effect: "rally", amount: 1, text: "Their beasts gain +1 ATK for the rest of the fight." },
+    { id: "rt-poultice", name: "Herb Poultice", cost: 1, effect: "mend", amount: 4, text: "Heal each of their beasts 4." },
+    { id: "rt-ward", name: "Stone Ward", cost: 1, effect: "brace", amount: 4, text: "Each of their beasts gains 4 block." },
+    { id: "rt-spear", name: "Thrown Spear", cost: 2, effect: "spear", amount: 4, text: "Deal 4 to your weakest beast (or 4 to you if you have none)." },
+  ].map((t) => [t.id, t as RivalTechnique]),
+);
+
+/** Qi a rival pays to summon a beast. */
+export const rivalBeastCost = (beastId: string) => [0, 1, 3, 5][BEASTS[beastId].stage];
+
+const B = (...ids: string[]) => ids.map((id) => `beast:${id}`);
 
 export const ENCOUNTERS: EncounterDef[] = [
   // Act 1 — wild Kits and young Wanderers
@@ -176,11 +209,15 @@ export const ENCOUNTERS: EncounterDef[] = [
   { id: "mistkit", act: 1, tier: "common", enemies: ["mistkit", "tusklet"] },
   { id: "wild-kits", act: 1, tier: "common", enemies: ["burrowlet", "leafcalf"] },
   { id: "foxfire", act: 1, tier: "common", enemies: ["fox-ember", "lantern-moth"] },
-  { id: "sickle", act: 1, tier: "elite", enemies: ["threefold-sickle"], pattern: [{ kind: "attack", times: 3, mult: 0.5 }, { kind: "guard", amount: 6 }, { kind: "attack" }] },
-  { id: "thunderhide", act: 1, tier: "elite", enemies: ["thunderhide", "stormkit"], pattern: [{ kind: "charge" }, { kind: "attack", mult: 2 }, { kind: "attack" }] },
-  { id: "moonbiter", act: 1, tier: "elite", enemies: ["moonbiter"], pattern: [{ kind: "buff", amount: 2 }, { kind: "attack" }, { kind: "attack-all" }] },
-  { id: "boss-gyuurok", act: 1, tier: "boss", enemies: ["plowhorn", "calfstone"], pattern: [{ kind: "attack", mult: 1.5 }, { kind: "guard", amount: 8 }, { kind: "attack" }, { kind: "summon", beast: "calfstone" }],
-    boss: { next: "gyuurok", phase2: [{ kind: "attack-all" }, { kind: "guard", amount: 10 }, { kind: "charge" }, { kind: "attack", mult: 2 }] } },
+  { id: "sickle", act: 1, tier: "elite", enemies: ["threefold-sickle"],
+    rival: { name: "Ren", title: "Sickle-Wind Drifter", hp: 26, deck: [...B("stormkit", "pebblepika", "stormkit", "callgecko"), "rt-ward", "rt-spear", "rt-poultice", "rt-drum"] } },
+  { id: "thunderhide", act: 1, tier: "elite", enemies: ["thunderhide"],
+    rival: { name: "Old Ba", title: "Storm Herder", hp: 26, deck: [...B("stormkit", "stormkit", "leafcalf", "tusklet"), "rt-drum", "rt-ward", "rt-poultice", "rt-spear"] } },
+  { id: "moonbiter", act: 1, tier: "elite", enemies: ["moonbiter"],
+    rival: { name: "Sela", title: "Eclipse Hunter", hp: 26, deck: [...B("whistlepup", "whistlepup", "fox-ember", "lantern-moth"), "rt-drum", "rt-spear", "rt-spear", "rt-poultice"] } },
+  { id: "boss-gyuurok", act: 1, tier: "boss", enemies: ["plowhorn"],
+    boss: { next: "gyuurok", phase2: [] },
+    rival: { name: "Master Tho", title: "Keeper of the Buffalo Hour", hp: 40, deck: [...B("calfstone", "calfstone", "burrowlet", "leafcalf", "tusklet"), "rt-ward", "rt-ward", "rt-poultice", "rt-drum", "rt-spear"] } },
 
   // Act 2 — grown Wanderers and wild Adepts
   { id: "redwhistles", act: 2, tier: "common", enemies: ["redwhistle", "redwhistle"], pattern: [{ kind: "attack" }, { kind: "buff", amount: 2 }, { kind: "attack" }] },
@@ -189,11 +226,15 @@ export const ENCOUNTERS: EncounterDef[] = [
   { id: "antlertusk", act: 2, tier: "common", enemies: ["antlertusk", "tusklet"] },
   { id: "wild-adepts", act: 2, tier: "common", enemies: ["thornstripe", "moonveil"] },
   { id: "cloudpelt", act: 2, tier: "common", enemies: ["cloudpelt", "moonloris"] },
-  { id: "tuskmane", act: 2, tier: "elite", enemies: ["tuskmane"], pattern: [{ kind: "attack", mult: 1.5 }, { kind: "guard", amount: 10 }, { kind: "attack-all" }] },
-  { id: "hollowcry", act: 2, tier: "elite", enemies: ["hollowcry", "duskmask"], pattern: [{ kind: "attack-all" }, { kind: "heal", amount: 6 }, { kind: "attack" }] },
-  { id: "balete", act: 2, tier: "elite", enemies: ["balete-strider"], pattern: [{ kind: "summon", beast: "reedstrider" }, { kind: "attack", times: 2 }, { kind: "attack" }] },
-  { id: "boss-umaren", act: 2, tier: "boss", enemies: ["galeflank", "foalspark"], pattern: [{ kind: "attack", times: 2 }, { kind: "buff", amount: 2 }, { kind: "attack" }],
-    boss: { next: "umaren", phase2: [{ kind: "attack", times: 2 }, { kind: "guard", amount: 8 }, { kind: "attack-all" }, { kind: "charge" }, { kind: "attack", mult: 1.5 }] } },
+  { id: "tuskmane", act: 2, tier: "elite", enemies: ["tuskmane"],
+    rival: { name: "Kanya", title: "Lion of the Long Grass", hp: 36, deck: [...B("haymaker", "ricewarden", "antlertusk", "tusklet"), "rt-drum", "rt-ward", "rt-ward", "rt-spear", "rt-poultice"] } },
+  { id: "hollowcry", act: 2, tier: "elite", enemies: ["hollowcry", "duskmask"],
+    rival: { name: "The Masked One", title: "Hollow Night Keeper", hp: 34, deck: [...B("duskmask", "moonloris", "moonveil", "eavesgecko"), "rt-poultice", "rt-poultice", "rt-spear", "rt-drum"] } },
+  { id: "balete", act: 2, tier: "elite", enemies: ["balete-strider"],
+    rival: { name: "Dalisay", title: "Strider of the Balete", hp: 36, deck: [...B("reedstrider", "reedstrider", "thornstripe", "cloudpelt"), "rt-drum", "rt-ward", "rt-spear", "rt-poultice"] } },
+  { id: "boss-umaren", act: 2, tier: "boss", enemies: ["galeflank"],
+    boss: { next: "umaren", phase2: [] },
+    rival: { name: "Lady Ngo", title: "Keeper of the Horse Hour", hp: 46, deck: [...B("foalspark", "foalspark", "redwhistle", "skyplain-kiang", "thornstripe"), "rt-drum", "rt-drum", "rt-spear", "rt-spear", "rt-ward", "rt-poultice"] } },
 ];
 
 // ------------------------------------------------------------------ Trines (starting choice)

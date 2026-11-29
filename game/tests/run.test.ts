@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { TRINES, cardDef } from "../src/content.ts";
 import { botRun } from "../src/engine/bot.ts";
 import {
-  availableNodes, deserialize, enterNode, finishReward, newRun, node, serialize, shrineAttune, takeReward, type RunState,
+  addCard, availableNodes, campaignFinishUpkeep, campaignRemove, campaignRun, campaignTakeBonus, closeCampaignRun, deserialize,
+  deserializeCampaign, enterNode, finishReward, newCampaign, newRun, node, serialize, shrineAttune, takeReward, type RunState,
 } from "../src/engine/run.ts";
 
 test("each Trine starts with its three Kits, matching Wells and the basics", () => {
@@ -75,4 +76,36 @@ test("the bot finishes 40 seeded runs without crashing or stalling", () => {
     if (out.result === "stuck") stuck++;
   }
   assert.equal(stuck, 0);
+});
+
+test("campaign: the deck carries from run to run, then is tended between runs", () => {
+  const c = newCampaign("fire");
+  assert.equal(c.deck.length, 11);
+  const r = campaignRun(c, "camp-1");
+  assert.equal(r.mode, "campaign");
+  addCard(r, "rally-cry");
+  addCard(r, "hold-the-line");
+  r.screen = "defeat";
+  closeCampaignRun(c, r);
+  assert.equal(c.deck.length, 13, "cards won in the run stay in the campaign deck");
+  assert.equal(c.runs, 1);
+  assert.equal(c.upkeep!.removalsLeft, 2);
+  assert.equal(campaignRemove(c, 0), null);
+  assert.equal(campaignRemove(c, 0), null);
+  assert.match(campaignRemove(c, 0) ?? "", /all the cards/);
+  const bonus = c.upkeep!.bonus[0];
+  assert.equal(campaignTakeBonus(c, bonus), null);
+  assert.match(campaignTakeBonus(c, bonus) ?? "", /isn't on offer/);
+  campaignFinishUpkeep(c);
+  assert.equal(c.deck.length, 12);
+  const next = campaignRun(c, "camp-2");
+  assert.deepEqual(next.deck.map((x) => x.id), c.deck);
+  assert.equal(deserializeCampaign(JSON.stringify(c))!.deck.length, 12);
+});
+
+test("the bot finishes campaign-mode runs (kept hands) without stalling", () => {
+  for (let i = 0; i < 12; i++) {
+    const r = newRun(`camp-bot-${i}`, TRINES[i % 4].id, { mode: "campaign" });
+    assert.notEqual(botRun(r).result, "stuck");
+  }
 });

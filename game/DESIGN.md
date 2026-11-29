@@ -309,3 +309,43 @@ Then we play it, tune the numbers and add Acts 2–3, more Keepers and Trines.
 Other prototype details: the Field gives +1 ATK to beasts of its element (it doesn't infuse); the starting Keeper is the
 Warden (70 HP, beasts enter with +2 block); 6 vessel spirits act as potions (hold 3); 5 folklore events; difficulty is tuned
 with a bot (`npm run game:sim`), which wins about half its runs.
+
+## 15. Playtest round 2 (Nov 2026): phases, Qi-fed evolution, rival Keepers, Campaign
+
+Feedback from the first build: cards were hard to read, turns had no structure, evolution came too
+easily (one Ascension per round survived), and direct attacks ignored Guard. Changes:
+
+- **Card details on hover / long-press.** Every card, beast, Keeper, snare and spirit shows its full
+  rules on hover (desktop) or when pressed and held (phone). Card faces also show a short rules line,
+  and beast cards show ATK, HP and DEF.
+- **Turn phases.** 1. **Main**: play cards, raise one Well, set modes (once per beast per turn),
+  feed Qi. 2. **Battle**: attacks only, no cards. 3. **End**: the enemy acts. Declaring an attack
+  moves you into Battle. A phase bar shows where you are.
+- **Evolution is fed, not waited for.** Nothing evolves by surviving rounds or by calming enemies.
+  In Main you feed a beast Qi, at most 2 per beast per turn. A Kit evolves at **3 Qi**, and an
+  Adept with its animal's Zodiac Seal passes the Trial and becomes a Sovereign at **5 Qi**. Feeding
+  **element** Qi also chooses which element's line it evolves into; wild Qi keeps its current path.
+  Every Qi fed is a Qi not spent on summoning. Infuse, Harvest Moon and the Gatecarp still add fed
+  Qi; Element Shards take 1 off the requirement.
+- **Arrows.** Red arrows show every enemy's next attack and the beast that will actually take it
+  (a guard steps in). Gold arrows show your beast's legal targets while you choose one.
+- **Guard blocks direct attacks.** While any of a side's beasts is in Guard mode, nothing hits that
+  side's Keeper directly. Guard DEF soaks up to half of each hit, so Guard slows a fight down but
+  can't stop it entirely.
+- **Rival Keepers for elite and boss fights only.** Common fights stay wild packs with intents.
+  Elites and bosses are rival Keepers with HP, a shuffled deck and a hand (the card count is shown).
+  After their attacks each turn they draw, refill Qi (up to 5), summon beasts, play techniques (War
+  Drum, Herb Poultice, Stone Ward, Thrown Spear) and set Guard to protect themselves. You win by
+  bringing their HP to 0. A boss's champion still ascends to its Sovereign at half HP.
+- **Campaign mode.** One deck that persists from run to run. You **keep your hand** between turns:
+  5 cards to start a fight, then 3 draws a turn, hand limit 8. Cards won in a run stay in the deck.
+  After each run you tend the deck: let up to 3 (win) or 2 (loss) cards go, keeping at least 10, and
+  take one legacy card from three. The roguelike ("New run") keeps discard-and-draw-5.
+- **Title menu.** A framed, old-school MMO-style menu (carved stone frame, bevelled gold logo, chunky
+  buttons). It is an original design in Zodiac Ascendant's own identity, not a copy of any game's
+  screen.
+
+Balance (bot simulator, `npm run game:sim`; `-- --campaign` for campaign rules): the roguelike went
+from about 55% to about 35% bot wins, and about 18% for a first campaign run, which gets stronger as
+the deck grows. Act 2 Keepers are the main wall. A planning human should clear it more often than
+the bot.

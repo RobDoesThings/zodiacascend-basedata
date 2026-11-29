@@ -6,7 +6,7 @@ import {
 } from "../content.ts";
 import { Rng, seedFrom } from "../rng.ts";
 import type { Animal, BattleState, CardInstance, Element } from "../types.ts";
-import { applyEffects, createBattle } from "./battle.ts";
+import { applyEffects, checkOutcome, createBattle } from "./battle.ts";
 
 export type NodeType = "fight" | "elite" | "shrine" | "market" | "event" | "chest" | "boss";
 
@@ -43,8 +43,12 @@ export interface MarketState {
 
 export type Screen = "map" | "battle" | "reward" | "shrine" | "market" | "event" | "victory" | "defeat";
 
+export type GameMode = "roguelike" | "campaign";
+
 export interface RunState {
   version: 1;
+  /** roguelike: a fresh deck each run, hands discard each turn. campaign: your saved deck, hands are kept. */
+  mode?: GameMode;
   seed: number;
   rng: number;
   act: 1 | 2;
@@ -68,6 +72,8 @@ export interface RunState {
   seenEncounters: string[];
   stats: { fights: number; evolutions: number; calmed: number; floorsCleared: number };
   message?: string;
+  /** Campaign runs: set once the run's deck has been folded back into the campaign. */
+  closed?: boolean;
 }
 
 export const RUN_RULES = {
@@ -82,23 +88,30 @@ export const RUN_RULES = {
 
 // ------------------------------------------------------------------ start
 
-export function newRun(seedText: string, trineId: string): RunState {
+/** The starting deck for a Trine: its three Kits, their Wells, and a few basics. */
+export function starterDeck(trineId: string): string[] {
+  const trine = TRINES.find((t) => t.id === trineId);
+  if (!trine) throw new Error(`unknown trine ${trineId}`);
+  const ids: string[] = [];
+  for (const a of trine.animals) {
+    const native = ANIMALS[a].native;
+    ids.push(`beast:${kitOf(a, native)}`, `well-${native}`);
+  }
+  return [...ids, "spark", "spark", "shield", "infuse", "bamboo-spring-snare"];
+}
+
+export function newRun(seedText: string, trineId: string, opts: { mode?: GameMode; deck?: string[] } = {}): RunState {
   const trine = TRINES.find((t) => t.id === trineId);
   if (!trine) throw new Error(`unknown trine ${trineId}`);
   const seed = seedFrom(seedText);
   const r: RunState = {
-    version: 1, seed, rng: seed, act: 1, trine: trine.id,
+    version: 1, mode: opts.mode ?? "roguelike", seed, rng: seed, act: 1, trine: trine.id,
     keeper: { name: "Warden", hp: RUN_RULES.keeperHp, maxHp: RUN_RULES.keeperHp },
     deck: [], nextCardUid: 1, cash: 40, talismans: [], seals: [], spirits: ["gatecarp"],
     map: [], position: null, visited: [], screen: "map", seenEncounters: [],
     stats: { fights: 0, evolutions: 0, calmed: 0, floorsCleared: 0 },
   };
-  for (const a of trine.animals) {
-    const native = ANIMALS[a].native;
-    addCard(r, `beast:${kitOf(a, native)}`);
-    addCard(r, `well-${native}`);
-  }
-  for (const id of ["spark", "spark", "shield", "infuse", "bamboo-spring-snare"]) addCard(r, id);
+  for (const id of opts.deck ?? starterDeck(trine.id)) addCard(r, id);
   r.map = generateMap(r, 1);
   return r;
 }
@@ -207,7 +220,7 @@ function startFight(r: RunState, tier: EncounterDef["tier"]) {
   r.encounter = enc.id;
   r.battle = createBattle({
     deck: r.deck, keeperHp: r.keeper.hp, keeperMaxHp: r.keeper.maxHp, encounter: enc,
-    seals: r.seals, talismans: [...r.talismans, "keeper-warden"], seed: rng.int(2 ** 31),
+    seals: r.seals, talismans: [...r.talismans, "keeper-warden"], seed: rng.int(2 ** 31), keepHand: r.mode === "campaign",
   });
   r.stats.fights += 1;
   r.screen = "battle";
@@ -227,10 +240,7 @@ export function useSpirit(r: RunState, index: number, targetUid?: number): strin
   r.spirits.splice(index, 1);
   b.log.push({ text: `You release ${sp.name}.`, tone: "good" });
   applyEffects(b, sp.effect, { uid: targetUid });
-  if (!b.units.some((u) => u.side === "enemy")) {
-    b.turn = "over";
-    b.outcome = "won";
-  }
+  checkOutcome(b);
   return null;
 }
 
@@ -539,6 +549,85 @@ export function deserialize(text: string): RunState | null {
   try {
     const r = JSON.parse(text) as RunState;
     return r && r.version === 1 ? r : null;
+  } catch {
+    return null;
+  }
+}
+
+// ------------------------------------------------------------------ campaign deck
+
+/**
+ * Campaign mode: one deck that lives across runs. Cards you gain in a run stay in it; between
+ * runs you tend it (let a few cards go, take a legacy card) and it keeps growing.
+ */
+export interface CampaignState {
+  version: 1;
+  trine: string;
+  deck: string[];
+  runs: number;
+  wins: number;
+  bestAct: number;
+  upkeep?: { result: "victory" | "defeat"; removalsLeft: number; bonus: string[]; bonusTaken: boolean; added: number };
+}
+
+export const CAMPAIGN_KEY = "hour-of-ascension-campaign";
+export const CAMPAIGN_RULES = { minDeck: 10, removalsOnWin: 3, removalsOnLoss: 2 } as const;
+
+export function newCampaign(trineId: string): CampaignState {
+  return { version: 1, trine: trineId, deck: starterDeck(trineId), runs: 0, wins: 0, bestAct: 0 };
+}
+
+export function campaignRun(c: CampaignState, seedText: string): RunState {
+  return newRun(seedText, c.trine, { mode: "campaign", deck: c.deck });
+}
+
+/** Call when a campaign run ends: the run's deck becomes the campaign deck, then upkeep begins. */
+export function closeCampaignRun(c: CampaignState, r: RunState) {
+  if (r.mode !== "campaign" || r.closed || (r.screen !== "victory" && r.screen !== "defeat")) return;
+  r.closed = true;
+  const won = r.screen === "victory";
+  const before = c.deck.length;
+  c.deck = r.deck.map((x) => x.id);
+  c.runs += 1;
+  if (won) c.wins += 1;
+  c.bestAct = Math.max(c.bestAct, won ? 3 : r.act);
+  const rng = new Rng({ rng: (r.seed ^ 0x2c1b3c6d) >>> 0 } as { rng: number });
+  c.upkeep = {
+    result: won ? "victory" : "defeat",
+    removalsLeft: won ? CAMPAIGN_RULES.removalsOnWin : CAMPAIGN_RULES.removalsOnLoss,
+    bonus: cardChoices(rng, 3, won ? { common: 20, uncommon: 45, rare: 35 } : { common: 55, uncommon: 35, rare: 10 }),
+    bonusTaken: false,
+    added: c.deck.length - before,
+  };
+}
+
+export function campaignRemove(c: CampaignState, index: number): string | null {
+  const u = c.upkeep;
+  if (!u) return "Tend your deck after a run.";
+  if (u.removalsLeft <= 0) return "You've let go of all the cards you can this time.";
+  if (c.deck.length <= CAMPAIGN_RULES.minDeck) return `A campaign deck keeps at least ${CAMPAIGN_RULES.minDeck} cards.`;
+  if (!c.deck[index]) return "No such card.";
+  c.deck.splice(index, 1);
+  u.removalsLeft -= 1;
+  return null;
+}
+
+export function campaignTakeBonus(c: CampaignState, id: string): string | null {
+  const u = c.upkeep;
+  if (!u || u.bonusTaken || !u.bonus.includes(id)) return "That card isn't on offer.";
+  c.deck.push(id);
+  u.bonusTaken = true;
+  return null;
+}
+
+export function campaignFinishUpkeep(c: CampaignState) {
+  c.upkeep = undefined;
+}
+
+export function deserializeCampaign(text: string): CampaignState | null {
+  try {
+    const c = JSON.parse(text) as CampaignState;
+    return c && c.version === 1 && Array.isArray(c.deck) ? c : null;
   } catch {
     return null;
   }
