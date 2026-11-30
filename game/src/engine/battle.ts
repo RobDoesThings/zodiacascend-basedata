@@ -3,18 +3,19 @@
 // through the seeded RNG in the state.
 
 import {
-  ANIMALS, BEASTS, CONTROLS, DEFAULT_PATTERN, ELEMENT_NAME, GENERATES, LINES, RIVAL_TECHNIQUES, cardDef, rivalBeastCost,
+  ANIMALS, BEASTS, CONTROLS, DEFAULT_PATTERN, beastAbility, ELEMENT_NAME, GENERATES, LINES, RIVAL_TECHNIQUES, cardDef, rivalBeastCost,
   type EncounterDef,
 } from "../content.ts";
 import { Rng } from "../rng.ts";
 import type {
-  Animal, BattleState, CardInstance, Cost, Effect, Element, Intent, Status, Unit,
+  Ability, Animal, BattleState, CardInstance, Cost, Effect, Element, Intent, Status, Unit,
 } from "../types.ts";
 
 export const RULES = {
   wildQiPerTurn: 2,
   handSize: 5,
-  maxUnits: 4,
+  maxUnits: 5,
+  maxEnemies: 4,
   snareSlots: 2,
   /** Qi a beast must be fed to evolve: Kit → Adept, then Adept → Sovereign (with its Seal). */
   kitToAdept: 3,
@@ -57,6 +58,7 @@ export function createBattle(setup: BattleSetup): BattleState {
     qi: { wild: 0, wood: 0, fire: 0, earth: 0, metal: 0, water: 0 },
     wells: [],
     wellPlayedThisTurn: false,
+    offeredThisTurn: false,
     draw: [],
     hand: [],
     discard: [],
@@ -105,8 +107,8 @@ export const ENEMY_SCALE = {
   act2: { hp: 1.2, atk: 2 },
   bossPhase2Hp: 5,
   /** Beasts fielded by rival Keepers: champions (on the field at the start) and the beasts they summon. */
-  champion: { hp: 2.2, atk: 1 },
-  rivalBeast: { hp: 1.5, atk: 1 },
+  champion: { hp: 2.5, atk: 1 },
+  rivalBeast: { hp: 1.7, atk: 1 },
   rivalAct2: { hp: 1.2, atk: 1 },
 };
 
@@ -122,7 +124,7 @@ function scaleFor(enc: EncounterDef, summoned = false): { hp: number; atk: numbe
 }
 
 export function addEnemy(s: BattleState, beastId: string, enc: EncounterDef, summoned = false): Unit | null {
-  if (s.units.filter((u) => u.side === "enemy").length >= s.maxUnits) return null;
+  if (s.units.filter((u) => u.side === "enemy").length >= RULES.maxEnemies) return null;
   const b = BEASTS[beastId];
   if (!b) throw new Error(`unknown enemy ${beastId}`);
   const sc = scaleFor(enc, summoned);
@@ -221,7 +223,10 @@ function startPlayerTurn(s: BattleState) {
   s.turn = "player";
   s.phase = "main";
   s.wellPlayedThisTurn = false;
+  s.offeredThisTurn = false;
   s.skipEnemyAttacks = false;
+  // Block lasts through one enemy turn, then fades: it never piles up.
+  s.keeperBlock = 0;
   s.qi = { wild: s.wildQi + (s.round === 1 && s.talismans.includes("gourd-of-plenty") ? 1 : 0), wood: 0, fire: 0, earth: 0, metal: 0, water: 0 };
   for (const w of s.wells) s.qi[w] += 1;
   for (const u of allies(s)) {
@@ -230,6 +235,9 @@ function startPlayerTurn(s: BattleState) {
     u.tempAtk = 0;
     u.fedThisTurn = 0;
     u.modeSet = false;
+    u.block = 0;
+    if (u.element === "earth") u.block += 1;
+    if (u.keywords.includes("steadfast")) u.block += 2;
   }
   for (const e of enemies(s)) e.summonedThisTurn = false;
   if (s.keepHand) {
@@ -237,6 +245,10 @@ function startPlayerTurn(s: BattleState) {
     drawCards(s, Math.max(0, Math.min(n, RULES.handLimit - s.hand.length)));
   } else drawCards(s, RULES.handSize + s.inkDraw);
   s.inkDraw = 0;
+  for (const u of allies(s)) {
+    const ab = beastAbility(u.defId);
+    if (ab?.when === "turn") runAbility(s, u, ab);
+  }
   for (const e of enemies(s)) e.intent = s.rival ? rivalIntent(s, e) : makeIntent(s, e);
 }
 
@@ -354,6 +366,71 @@ function summon(s: BattleState, beastId: string, card: CardInstance) {
   if (s.talismans.includes("red-thread")) for (const a of allies(s)) a.block += 1;
   s.units.push(u);
   log(s, `You summon ${u.name}.`, "good");
+  const ab = beastAbility(beastId);
+  if (ab?.when === "arrival") runAbility(s, u, ab);
+}
+
+/** A beast called by an ability: it has no card, so it simply leaves when calmed. */
+function summonToken(s: BattleState, beastId: string) {
+  if (allies(s).length >= s.maxUnits) return;
+  const b = BEASTS[beastId];
+  s.units.push({
+    uid: s.nextUid++, side: "player", defId: beastId, name: b.name, element: b.element, stage: b.stage,
+    atk: b.atk, maxHp: b.hp, hp: b.hp, def: b.def, block: 0, keywords: [...b.keywords], mode: "attack",
+    ascension: 0, fedThisTurn: 0, modeSet: false, infusion: null, summonedThisTurn: true, acted: false, extraAttack: false, tempAtk: 0,
+    statuses: {}, decoyUsed: false, nineLivesUsed: false, firstHitDone: false,
+  });
+  log(s, `${b.name} answers the call.`, "good");
+}
+
+/** Runs a beast's Arrival / Parting / Each-turn ability. Damage uses the beast's element. */
+export function runAbility(s: BattleState, u: Unit, ab: Ability) {
+  const e = ab.effect;
+  const foes = enemies(s);
+  const strongest = () => [...enemies(s)].sort((a, b) => b.atk - a.atk || b.hp - a.hp)[0];
+  const weakest = () => [...enemies(s)].sort((a, b) => a.hp - b.hp)[0];
+  log(s, `${u.name} — ${ab.text}`, "info");
+  switch (e.kind) {
+    case "hit-weakest": { const t = weakest(); if (t) damage(s, t, e.amount, u.element, null); break; }
+    case "hit-strongest": { const t = strongest(); if (t) damage(s, t, e.amount, u.element, null); break; }
+    case "hit-all": for (const t of foes) if (unit(s, t.uid)) damage(s, t, e.amount, u.element, null); break;
+    case "draw":
+      if (s.turn === "player") drawCards(s, e.amount);
+      else s.inkDraw += e.amount; // a beast that falls on the enemy turn: you draw next turn
+      break;
+    case "qi": s.qi.wild += e.amount; break;
+    case "block-allies": for (const a of allies(s)) a.block += e.amount; break;
+    case "heal-allies": for (const a of allies(s)) heal(a, e.amount); break;
+    case "keeper-block": s.keeperBlock += e.amount; break;
+    case "heal-keeper": s.keeperHp = Math.min(s.keeperMaxHp, s.keeperHp + e.amount); break;
+    case "status-strongest": { const t = strongest(); if (t) addStatus(t, e.status, e.amount); break; }
+    case "status-all": for (const t of foes) addStatus(t, e.status, e.amount); break;
+    case "rally": for (const a of allies(s)) if (a.uid !== u.uid) a.atk += e.amount; break;
+    case "recall":
+      for (let i = 0; i < e.amount; i++) {
+        const idx = s.discard.findIndex((c) => cardDef(c.id).kind === "technique");
+        if (idx < 0) break;
+        s.hand.push(...s.discard.splice(idx, 1));
+      }
+      break;
+    case "call": for (let i = 0; i < e.amount; i++) summonToken(s, e.beast); break;
+  }
+  checkOutcome(s);
+}
+
+/** Discard a card from your hand for 1 wild Qi, once per turn (Main phase). */
+export function offerCard(s: BattleState, cardUid: number): string | null {
+  if (s.turn !== "player") return "It isn't your turn.";
+  if (s.phase !== "main") return "Offer cards in your Main phase.";
+  if (s.offeredThisTurn) return "You can offer only one card a turn.";
+  const idx = s.hand.findIndex((c) => c.uid === cardUid);
+  if (idx < 0) return "That card isn't in your hand.";
+  const [card] = s.hand.splice(idx, 1);
+  s.discard.push(card);
+  s.offeredThisTurn = true;
+  s.qi.wild += 1;
+  log(s, `You offer ${cardDef(card.id).name} to the incense (+1 Qi).`, "info");
+  return null;
 }
 
 /** Applies effects from a technique, snare or spirit. `target.uid` is the chosen beast. */
@@ -583,6 +660,8 @@ export function evolve(s: BattleState, u: Unit) {
   const stageName = n.stage === 3 ? "Sovereign" : n.stage === 2 ? (n.kind === "zodiac" ? "Adept" : "Elder") : "Kit";
   log(s, `${from} evolves into ${n.name}${n.epithet ? `, ${n.epithet}` : ""}! (${stageName}, ${ELEMENT_NAME[n.element]})`, "evolve");
   s.fx.push({ kind: "evolve", uid: u.uid, text: n.name });
+  const ab = beastAbility(nextId);
+  if (ab?.when === "arrival") runAbility(s, u, ab);
 }
 
 // ------------------------------------------------------------------ combat core
@@ -673,6 +752,8 @@ function remove(s: BattleState, t: Unit) {
     s.fx.push({ kind: "calm", uid: t.uid });
   } else {
     log(s, `${t.name} is exhausted and leaves the field.`, "bad");
+    const ab = beastAbility(t.defId);
+    if (ab?.when === "parting") runAbility(s, t, ab);
     // Evolution resets after it leaves: the card goes back as it was printed.
     if (t.cardUid !== undefined && t.cardId) {
       const card = { uid: t.cardUid, id: t.cardId };
@@ -844,7 +925,7 @@ function rivalMain(s: BattleState) {
   const beasts = () => r.hand.filter((c) => c.startsWith("beast:")).sort((a, b) => rivalBeastCost(b.slice(6)) - rivalBeastCost(a.slice(6)));
   for (const c of beasts()) {
     const id = c.slice(6);
-    if (rivalBeastCost(id) > r.qi || enemies(s).length >= s.maxUnits) continue;
+    if (rivalBeastCost(id) > r.qi || enemies(s).length >= RULES.maxEnemies) continue;
     r.qi -= rivalBeastCost(id);
     r.hand.splice(r.hand.indexOf(c), 1);
     const u = addEnemy(s, id, enc, true);
@@ -981,8 +1062,8 @@ function endRound(s: BattleState) {
     if (u.side === "player" && u.statuses.stun) u.statuses.stun -= 1;
     u.decoyUsed = false;
     if (u.element === "wood") heal(u, 1);
-    if (u.element === "earth") u.block += 1;
-    if (u.keywords.includes("steadfast")) u.block += 2;
+    if (u.side === "enemy" && u.element === "earth") u.block += 1;
+    if (u.side === "enemy" && u.keywords.includes("steadfast")) u.block += 2;
     if (u.keywords.includes("hearty")) heal(u, 1);
   }
   for (const g of allies(s).filter((u) => u.keywords.includes("hymn"))) {

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { TRINES, cardDef } from "../src/content.ts";
 import { botRun } from "../src/engine/bot.ts";
 import {
-  addCard, availableNodes, campaignFinishUpkeep, campaignRemove, campaignRun, campaignTakeBonus, closeCampaignRun, deserialize,
+  addCard, availableNodes, campaignAddToDeck, campaignFinishUpkeep, campaignRemoveFromDeck, campaignRun, campaignTakeBonus, closeCampaignRun, deserialize,
   deserializeCampaign, enterNode, finishReward, newCampaign, newRun, node, serialize, shrineAttune, takeReward, type RunState,
 } from "../src/engine/run.ts";
 
@@ -78,7 +78,7 @@ test("the bot finishes 40 seeded runs without crashing or stalling", () => {
   assert.equal(stuck, 0);
 });
 
-test("campaign: the deck carries from run to run, then is tended between runs", () => {
+test("campaign: won cards join the collection; the deck is built from it between runs", () => {
   const c = newCampaign("fire");
   assert.equal(c.deck.length, 11);
   const r = campaignRun(c, "camp-1");
@@ -87,20 +87,33 @@ test("campaign: the deck carries from run to run, then is tended between runs", 
   addCard(r, "hold-the-line");
   r.screen = "defeat";
   closeCampaignRun(c, r);
-  assert.equal(c.deck.length, 13, "cards won in the run stay in the campaign deck");
-  assert.equal(c.runs, 1);
-  assert.equal(c.upkeep!.removalsLeft, 2);
-  assert.equal(campaignRemove(c, 0), null);
-  assert.equal(campaignRemove(c, 0), null);
-  assert.match(campaignRemove(c, 0) ?? "", /all the cards/);
+  assert.equal(c.deck.length, 13, "cards won in the run stay in the deck");
+  assert.equal(c.collection.length, 13);
+  assert.equal(c.upkeep!.added, 2);
+  assert.equal(campaignRemoveFromDeck(c, "spark"), null);
+  assert.equal(c.collection.length, 13, "removed cards stay in the collection");
+  assert.equal(campaignAddToDeck(c, "spark"), null);
+  assert.match(campaignAddToDeck(c, "spark") ?? "", /another copy/);
   const bonus = c.upkeep!.bonus[0];
   assert.equal(campaignTakeBonus(c, bonus), null);
   assert.match(campaignTakeBonus(c, bonus) ?? "", /isn't on offer/);
   campaignFinishUpkeep(c);
-  assert.equal(c.deck.length, 12);
+  assert.equal(c.deck.length, 14);
   const next = campaignRun(c, "camp-2");
   assert.deepEqual(next.deck.map((x) => x.id), c.deck);
-  assert.equal(deserializeCampaign(JSON.stringify(c))!.deck.length, 12);
+  for (let i = 0; i < 4; i++) campaignRemoveFromDeck(c, c.deck[0]);
+  assert.match(campaignRemoveFromDeck(c, c.deck[0]) ?? "", /at least 10/);
+  assert.equal(deserializeCampaign(JSON.stringify(c))!.collection.length, 14);
+});
+
+test("a reward can remove a card instead of adding one", () => {
+  const r = newRun("thin", "fire");
+  r.screen = "reward";
+  r.reward = { cash: 0, cards: ["spark"], taken: {} };
+  const victim = r.deck[0];
+  assert.equal(takeReward(r, "remove", String(victim.uid)), null);
+  assert.equal(r.deck.length, 10);
+  assert.match(takeReward(r, "card", "spark") ?? "", /already/);
 });
 
 test("the bot finishes campaign-mode runs (kept hands) without stalling", () => {

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { ANIMALS, BEASTS, CARDS, ENCOUNTERS, LINES, cardDef, kitOf } from "../src/content.ts";
 import {
   RIVAL_KEEPER, allies, beastAttack, canPay, createBattle, directAttackBlocker, elementMult, endTurn, enemies, feed, feedBlocker,
-  playCard, setMode,
+  offerCard, playCard, setMode,
 } from "../src/engine/battle.ts";
 import type { BattleState, CardInstance } from "../src/types.ts";
 
@@ -207,4 +207,47 @@ test("card definitions cover every Kit as a beast card", () => {
     assert.equal(def.kind, "beast");
     assert.ok(def.cost.pips);
   }
+});
+
+test("block fades at the start of your turn instead of piling up", () => {
+  const buffalo = kitOf("buffalo", "earth");
+  const s = battle([`beast:${buffalo}`, "shield"]);
+  playCard(s, handCard(s, `beast:${buffalo}`));
+  const b = allies(s)[0];
+  for (const e of enemies(s)) { e.atk = 0; e.pattern = [{ kind: "guard", amount: 1 }]; e.intent = { kind: "guard", amount: 1, times: 1 }; }
+  s.qi.wild = 5;
+  playCard(s, handCard(s, "shield"), { uid: b.uid });
+  assert.ok(b.block >= 5);
+  for (let i = 0; i < 4; i++) endTurn(s);
+  assert.ok(allies(s)[0].block <= 3, `block stays small (got ${allies(s)[0].block})`);
+});
+
+test("beast abilities: Arrival on summon and on evolving, Parting when it leaves", () => {
+  const tiger = kitOf("tiger", "wood"); // Arrival: deal 2 to the weakest enemy
+  const s = battle([`beast:${tiger}`]);
+  const before = enemies(s).reduce((n, e) => n + e.hp, 0);
+  playCard(s, handCard(s, `beast:${tiger}`));
+  assert.ok(enemies(s).reduce((n, e) => n + e.hp, 0) < before || s.calmed.length > 0, "the Arrival hit landed");
+  assert.match(cardDef(`beast:${tiger}`).text, /^Arrival:/);
+  const pig = kitOf("pig", "water"); // Parting: heal your Keeper
+  const t = battle([`beast:${pig}`]);
+  playCard(t, handCard(t, `beast:${pig}`));
+  t.keeperHp = 30;
+  const p = allies(t)[0];
+  p.block = 0; p.hp = 1;
+  const [first, ...rest] = enemies(t);
+  first.intent = { kind: "attack", amount: 50, times: 1, target: p.uid };
+  for (const e of rest) e.intent = { kind: "guard", amount: 1, times: 1 };
+  endTurn(t);
+  assert.ok(!allies(t).length, "the pig left the field");
+  assert.ok(t.keeperHp > 30, "Parting healed the Keeper");
+});
+
+test("you can offer one card a turn for 1 Qi, and field five beasts", () => {
+  const s = battle(["spark", "shield"]);
+  const q = s.qi.wild;
+  assert.equal(offerCard(s, handCard(s, "spark")), null);
+  assert.equal(s.qi.wild, q + 1);
+  assert.match(offerCard(s, handCard(s, "shield")) ?? "", /one card a turn/);
+  assert.equal(s.maxUnits, 5);
 });

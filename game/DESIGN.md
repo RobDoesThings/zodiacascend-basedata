@@ -349,3 +349,22 @@ Balance (bot simulator, `npm run game:sim`; `-- --campaign` for campaign rules):
 from about 55% to about 35% bot wins, and about 18% for a first campaign run, which gets stronger as
 the deck grows. Act 2 Keepers are the main wall. A planning human should clear it more often than
 the bot.
+
+## 16. Playtest round 3: abilities, block that fades, deckbuilding
+
+- **Block no longer piles up.** Your beasts' and Keeper's block clears at the start of your turn,
+  so a Shield (or Earth/Steadfast block, now granted at the start of your turn) protects you through
+  one enemy turn. Defending is a choice every turn, not a wall you build once.
+- **Every beast has an ability** (Hearthstone-style battlecries and deathrattles, in our own terms):
+  **Arrival** (when summoned, and again when it evolves into that form), **Parting** (when it leaves
+  the field) or **Each turn** (start of your turn). Zodiac lines share a signature per animal that
+  grows by stage: Rat draws, Buffalo shields the team, Tiger hits the weakest enemy, Cat draws on
+  Parting, Dragon hits every enemy, Snake poisons, Horse gives Qi, Goat heals each turn, Monkey
+  returns techniques from your discard, Rooster soaks then stuns, Dog shields the Keeper, Pig heals
+  the Keeper on Parting. Wanderer families have their own (Insectoids call Lantern Moths, Canines
+  rally the pack, Turtles shield each turn, and so on); mythical Wanderers hit harder.
+- **Five beast slots** (enemies still field at most four).
+- **Offer:** once a turn in Main, discard a card for 1 wild Qi. Dead draws become fuel.
+- **Deckbuilding:** a card reward can instead remove a card from your deck. In Campaign, every card
+  you win joins a **collection**, and between runs a deck editor lets you build a 10–30 card deck
+  from it (cards you take out stay in the collection).

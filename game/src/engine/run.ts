@@ -337,10 +337,22 @@ function makeChest(r: RunState): NonNullable<Reward["chest"]> {
   ];
 }
 
-export function takeReward(r: RunState, what: "card" | "recruit" | "talisman" | "seal" | "chest", id?: string): string | null {
+export function takeReward(r: RunState, what: "card" | "recruit" | "talisman" | "seal" | "chest" | "remove", id?: string): string | null {
   const rw = r.reward;
   if (!rw || r.screen !== "reward") return "There's no reward to take.";
   switch (what) {
+    case "remove": {
+      // Instead of adding a card, let one go: a thinner deck draws its best cards more often.
+      if (rw.taken.card) return "You've already taken a card.";
+      if (!rw.cards.length && !rw.recruit) return "There's no card reward here.";
+      if (r.deck.length <= 5) return "Your deck is too small.";
+      const i = r.deck.findIndex((c) => String(c.uid) === id);
+      if (i < 0) return "No such card.";
+      const [c] = r.deck.splice(i, 1);
+      rw.taken.card = true;
+      r.message = `${cardDef(c.id).name} leaves your deck.`;
+      return null;
+    }
     case "card":
     case "recruit":
       if (rw.taken.card) return "You've already taken a card.";
@@ -557,66 +569,83 @@ export function deserialize(text: string): RunState | null {
 // ------------------------------------------------------------------ campaign deck
 
 /**
- * Campaign mode: one deck that lives across runs. Cards you gain in a run stay in it; between
- * runs you tend it (let a few cards go, take a legacy card) and it keeps growing.
+ * Campaign mode: a collection of every card you've earned, and a deck you build from it. The deck
+ * carries into each run; cards won in a run join the collection (and the deck). Between runs you
+ * take a legacy card and edit the deck freely.
  */
 export interface CampaignState {
   version: 1;
   trine: string;
   deck: string[];
+  collection: string[];
   runs: number;
   wins: number;
   bestAct: number;
-  upkeep?: { result: "victory" | "defeat"; removalsLeft: number; bonus: string[]; bonusTaken: boolean; added: number };
+  upkeep?: { result: "victory" | "defeat"; bonus: string[]; bonusTaken: boolean; added: number };
 }
 
 export const CAMPAIGN_KEY = "hour-of-ascension-campaign";
-export const CAMPAIGN_RULES = { minDeck: 10, removalsOnWin: 3, removalsOnLoss: 2 } as const;
+export const CAMPAIGN_RULES = { minDeck: 10, maxDeck: 30 } as const;
 
 export function newCampaign(trineId: string): CampaignState {
-  return { version: 1, trine: trineId, deck: starterDeck(trineId), runs: 0, wins: 0, bestAct: 0 };
+  const deck = starterDeck(trineId);
+  return { version: 1, trine: trineId, deck, collection: [...deck], runs: 0, wins: 0, bestAct: 0 };
 }
 
 export function campaignRun(c: CampaignState, seedText: string): RunState {
   return newRun(seedText, c.trine, { mode: "campaign", deck: c.deck });
 }
 
-/** Call when a campaign run ends: the run's deck becomes the campaign deck, then upkeep begins. */
+const countOf = (list: string[], id: string) => list.reduce((n, x) => n + (x === id ? 1 : 0), 0);
+
+/** Call when a campaign run ends: new cards join the collection, the run's deck becomes the deck. */
 export function closeCampaignRun(c: CampaignState, r: RunState) {
   if (r.mode !== "campaign" || r.closed || (r.screen !== "victory" && r.screen !== "defeat")) return;
   r.closed = true;
   const won = r.screen === "victory";
-  const before = c.deck.length;
-  c.deck = r.deck.map((x) => x.id);
+  const runDeck = r.deck.map((x) => x.id);
+  let added = 0;
+  for (const id of new Set(runDeck)) {
+    const extra = countOf(runDeck, id) - countOf(c.collection, id);
+    for (let i = 0; i < extra; i++) c.collection.push(id);
+    if (extra > 0) added += extra;
+  }
+  c.deck = runDeck.length >= CAMPAIGN_RULES.minDeck ? runDeck.slice(0, CAMPAIGN_RULES.maxDeck) : c.deck;
   c.runs += 1;
   if (won) c.wins += 1;
   c.bestAct = Math.max(c.bestAct, won ? 3 : r.act);
   const rng = new Rng({ rng: (r.seed ^ 0x2c1b3c6d) >>> 0 } as { rng: number });
   c.upkeep = {
     result: won ? "victory" : "defeat",
-    removalsLeft: won ? CAMPAIGN_RULES.removalsOnWin : CAMPAIGN_RULES.removalsOnLoss,
     bonus: cardChoices(rng, 3, won ? { common: 20, uncommon: 45, rare: 35 } : { common: 55, uncommon: 35, rare: 10 }),
     bonusTaken: false,
-    added: c.deck.length - before,
+    added,
   };
-}
-
-export function campaignRemove(c: CampaignState, index: number): string | null {
-  const u = c.upkeep;
-  if (!u) return "Tend your deck after a run.";
-  if (u.removalsLeft <= 0) return "You've let go of all the cards you can this time.";
-  if (c.deck.length <= CAMPAIGN_RULES.minDeck) return `A campaign deck keeps at least ${CAMPAIGN_RULES.minDeck} cards.`;
-  if (!c.deck[index]) return "No such card.";
-  c.deck.splice(index, 1);
-  u.removalsLeft -= 1;
-  return null;
 }
 
 export function campaignTakeBonus(c: CampaignState, id: string): string | null {
   const u = c.upkeep;
   if (!u || u.bonusTaken || !u.bonus.includes(id)) return "That card isn't on offer.";
-  c.deck.push(id);
+  c.collection.push(id);
+  if (c.deck.length < CAMPAIGN_RULES.maxDeck) c.deck.push(id);
   u.bonusTaken = true;
+  return null;
+}
+
+/** Adds a card from your collection to the deck (you can't use more copies than you own). */
+export function campaignAddToDeck(c: CampaignState, id: string): string | null {
+  if (c.deck.length >= CAMPAIGN_RULES.maxDeck) return `A deck holds at most ${CAMPAIGN_RULES.maxDeck} cards.`;
+  if (countOf(c.deck, id) >= countOf(c.collection, id)) return "You don't own another copy of that card.";
+  c.deck.push(id);
+  return null;
+}
+
+/** Takes a card out of the deck; it stays in your collection. */
+export function campaignRemoveFromDeck(c: CampaignState, id: string): string | null {
+  if (c.deck.length <= CAMPAIGN_RULES.minDeck) return `A deck needs at least ${CAMPAIGN_RULES.minDeck} cards.`;
+  const i = c.deck.indexOf(id);
+  if (i < 0) return "That card isn't in your deck.";
+  c.deck.splice(i, 1);
   return null;
 }
 
@@ -627,7 +656,10 @@ export function campaignFinishUpkeep(c: CampaignState) {
 export function deserializeCampaign(text: string): CampaignState | null {
   try {
     const c = JSON.parse(text) as CampaignState;
-    return c && c.version === 1 && Array.isArray(c.deck) ? c : null;
+    if (!c || c.version !== 1 || !Array.isArray(c.deck)) return null;
+    if (!Array.isArray(c.collection)) c.collection = [...c.deck]; // saves from before the collection existed
+    if (c.upkeep && !("added" in c.upkeep)) c.upkeep = undefined;
+    return c;
   } catch {
     return null;
   }

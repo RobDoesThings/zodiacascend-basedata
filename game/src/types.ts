@@ -41,6 +41,30 @@ export interface BeastDef {
   art: string; // image key
 }
 
+/** A beast's own effect, like a battlecry or deathrattle. */
+export type AbilityEffect =
+  | { kind: "hit-weakest"; amount: number }
+  | { kind: "hit-strongest"; amount: number }
+  | { kind: "hit-all"; amount: number }
+  | { kind: "draw"; amount: number }
+  | { kind: "qi"; amount: number }
+  | { kind: "block-allies"; amount: number }
+  | { kind: "heal-allies"; amount: number }
+  | { kind: "keeper-block"; amount: number }
+  | { kind: "heal-keeper"; amount: number }
+  | { kind: "status-strongest"; status: Status; amount: number }
+  | { kind: "status-all"; status: Status; amount: number }
+  | { kind: "rally"; amount: number }
+  | { kind: "recall"; amount: number }
+  | { kind: "call"; beast: string; amount: number };
+
+export interface Ability {
+  /** arrival: when summoned or when it evolves. parting: when it leaves the field. turn: start of your turn. */
+  when: "arrival" | "parting" | "turn";
+  effect: AbilityEffect;
+  text: string;
+}
+
 /** A Qi cost: element pips that must be paid with that element (or wild Qi), plus generic Qi. */
 export interface Cost {
   generic?: number;
@@ -194,6 +218,8 @@ export interface BattleState {
   qi: Record<Element | "wild", number>;
   wells: Element[];
   wellPlayedThisTurn: boolean;
+  /** You may discard one card a turn for 1 wild Qi. */
+  offeredThisTurn: boolean;
   draw: CardInstance[];
   hand: CardInstance[];
   discard: CardInstance[];

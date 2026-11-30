@@ -2,7 +2,7 @@
 // (generated/beasts.json); everything else is defined here.
 
 import beastData from "./generated/beasts.json" with { type: "json" };
-import type { Animal, BeastDef, CardDef, Element, IntentTemplate, Keyword } from "./types.ts";
+import type { Ability, AbilityEffect, Animal, BeastDef, CardDef, Element, IntentTemplate, Keyword } from "./types.ts";
 
 export const BEASTS = beastData.beasts as unknown as Record<string, BeastDef>;
 export const LINES = beastData.lines as Record<string, string[]>;
@@ -89,6 +89,92 @@ export const CARDS: Record<string, CardDef> = Object.fromEntries(
   ].map((c) => [c.id, c]),
 );
 
+// ------------------------------------------------------------------ beast abilities (Arrival / Parting / Each turn)
+
+type AbilitySpec = { when: Ability["when"]; make: (n: number) => AbilityEffect; amounts: number[] };
+const spec = (when: Ability["when"], amounts: number[], make: (n: number) => AbilityEffect): AbilitySpec => ({ when, amounts, make });
+
+/** Zodiac lines: one signature per animal, growing with each stage (Kit, Adept, Sovereign). */
+const ANIMAL_ABILITY: Record<Animal, AbilitySpec | ((stage: number) => Ability["effect"])> = {
+  rat: spec("arrival", [1, 1, 2], (n) => ({ kind: "draw", amount: n })),
+  buffalo: spec("arrival", [2, 4, 6], (n) => ({ kind: "block-allies", amount: n })),
+  tiger: spec("arrival", [2, 4, 7], (n) => ({ kind: "hit-weakest", amount: n })),
+  cat: spec("parting", [1, 2, 3], (n) => ({ kind: "draw", amount: n })),
+  dragon: spec("arrival", [1, 2, 4], (n) => ({ kind: "hit-all", amount: n })),
+  snake: spec("arrival", [2, 3, 5], (n) => ({ kind: "status-strongest", status: "poison", amount: n })),
+  horse: spec("arrival", [1, 1, 2], (n) => ({ kind: "qi", amount: n })),
+  goat: spec("turn", [1, 2, 3], (n) => ({ kind: "heal-allies", amount: n })),
+  monkey: spec("arrival", [1, 1, 2], (n) => ({ kind: "recall", amount: n })),
+  rooster: (stage) => stage === 1 ? { kind: "status-strongest", status: "soak", amount: 2 } : stage === 2 ? { kind: "status-strongest", status: "stun", amount: 1 } : { kind: "status-all", status: "stun", amount: 1 },
+  dog: spec("arrival", [4, 7, 10], (n) => ({ kind: "keeper-block", amount: n })),
+  pig: spec("parting", [4, 6, 10], (n) => ({ kind: "heal-keeper", amount: n })),
+};
+
+/** Wanderers: one per family (Young, Elder). Mythical Wanderers get +1. */
+const FAMILY_ABILITY: Record<string, AbilitySpec> = {
+  piscine: spec("parting", [1, 2], (n) => ({ kind: "qi", amount: n })),
+  insectoid: spec("arrival", [1, 2], (n) => ({ kind: "call", beast: "lantern-moth", amount: n })),
+  avian: spec("arrival", [2, 4], (n) => ({ kind: "hit-strongest", amount: n })),
+  chelonian: spec("turn", [1, 2], (n) => ({ kind: "block-allies", amount: n })),
+  canine: spec("arrival", [1, 2], (n) => ({ kind: "rally", amount: n })),
+  rodent: spec("arrival", [1, 2], (n) => ({ kind: "draw", amount: n })),
+  feline: spec("arrival", [2, 4], (n) => ({ kind: "hit-weakest", amount: n })),
+  reptilian: spec("arrival", [2, 4], (n) => ({ kind: "status-strongest", status: "poison", amount: n })),
+  caprine: spec("turn", [1, 2], (n) => ({ kind: "heal-allies", amount: n })),
+  primate: spec("arrival", [1, 1], (n) => ({ kind: "recall", amount: n })),
+  bovine: spec("arrival", [2, 4], (n) => ({ kind: "block-allies", amount: n })),
+  lagomorph: spec("parting", [3, 6], (n) => ({ kind: "heal-keeper", amount: n })),
+  equine: spec("arrival", [1, 1], (n) => ({ kind: "qi", amount: n })),
+  suine: spec("parting", [3, 6], (n) => ({ kind: "heal-keeper", amount: n })),
+  mustelid: spec("arrival", [1, 2], (n) => ({ kind: "hit-all", amount: n })),
+};
+
+const WHEN_LABEL: Record<Ability["when"], string> = { arrival: "Arrival", parting: "Parting", turn: "Each turn" };
+
+export function abilityText(e: AbilityEffect): string {
+  switch (e.kind) {
+    case "hit-weakest": return `deal ${e.amount} to the weakest enemy`;
+    case "hit-strongest": return `deal ${e.amount} to the strongest enemy`;
+    case "hit-all": return `deal ${e.amount} to every enemy`;
+    case "draw": return `draw ${e.amount} card${e.amount > 1 ? "s" : ""}`;
+    case "qi": return `gain ${e.amount} wild Qi`;
+    case "block-allies": return `your beasts gain ${e.amount} block`;
+    case "heal-allies": return `heal your beasts ${e.amount}`;
+    case "keeper-block": return `your Keeper gains ${e.amount} block`;
+    case "heal-keeper": return `heal your Keeper ${e.amount}`;
+    case "status-strongest": return e.status === "stun" ? "Stun the strongest enemy" : `${cap(e.status)} ${e.amount} on the strongest enemy`;
+    case "status-all": return e.status === "stun" ? "Stun every enemy" : `${cap(e.status)} ${e.amount} on every enemy`;
+    case "rally": return `your other beasts gain +${e.amount} ATK this fight`;
+    case "recall": return `return ${e.amount === 1 ? "a technique" : `${e.amount} techniques`} from your discard pile to your hand`;
+    case "call": return `call ${e.amount === 1 ? "a" : e.amount} ${BEASTS[e.beast]?.name ?? e.beast}${e.amount > 1 ? "s" : ""} to your side`;
+  }
+}
+const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
+
+/** The ability printed on a beast. Every beast has one; Arrival also triggers when it evolves. */
+export function beastAbility(beastId: string): Ability | null {
+  const b = BEASTS[beastId];
+  if (!b) return null;
+  let when: Ability["when"];
+  let effect: AbilityEffect;
+  if (b.kind === "zodiac") {
+    const a = ANIMAL_ABILITY[b.animal!];
+    if (typeof a === "function") {
+      when = "arrival";
+      effect = a(b.stage);
+    } else {
+      when = a.when;
+      effect = a.make(a.amounts[b.stage - 1]);
+    }
+  } else {
+    const f = FAMILY_ABILITY[b.family];
+    if (!f) return null;
+    when = f.when;
+    effect = f.make(f.amounts[Math.min(b.stage, f.amounts.length) - 1] + (b.mythical && f.amounts[0] > 1 ? 1 : 0));
+  }
+  return { when, effect, text: `${WHEN_LABEL[when]}: ${abilityText(effect)}.` };
+}
+
 /** Beast cards are generated: id "beast:<beastId>". Kits cost 1 pip of their element. */
 export function beastCard(beastId: string): CardDef {
   const b = BEASTS[beastId];
@@ -96,7 +182,8 @@ export function beastCard(beastId: string): CardDef {
   const cost = b.stage === 1 ? { pips: { [b.element]: 1 } } : { pips: { [b.element]: 1 }, generic: b.stage };
   return {
     id: `beast:${beastId}`, name: b.name, kind: "beast", rarity: b.mythical ? "rare" : b.stage === 1 ? "common" : "uncommon",
-    cost, element: b.element, beast: beastId, target: "none", text: [...b.keywords.map((k) => KEYWORD_TEXT[k]), ELEMENT_TRAIT[b.element]].join(" "), art: b.art,
+    cost, element: b.element, beast: beastId, target: "none",
+    text: [beastAbility(beastId)?.text ?? "", ...b.keywords.map((k) => KEYWORD_TEXT[k]), ELEMENT_TRAIT[b.element]].filter(Boolean).join(" "), art: b.art,
   };
 }
 

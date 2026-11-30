@@ -4,15 +4,15 @@
 
 import {
   ANIMALS, ANIMAL_GLYPH, BEASTS, ELEMENT_GLYPH, ELEMENT_NAME, ELEMENT_TRAIT, KEYWORD_TEXT, LINES, SPIRITS, STAGE_NAME,
-  TALISMANS, TRINES, cardDef, kitOf,
+  TALISMANS, TRINES, beastAbility, cardDef, kitOf,
 } from "../content.ts";
 import {
   RIVAL_KEEPER, RULES, allies, ascensionNeeded, attackBlocker, attackTargets, beastAttack, canPay, directAttackBlocker, effectiveAtk,
-  elementMult, endTurn, enemies, feed, feedBlocker, growthBlocker, interceptor, playCard, setMode, toBattle, unit as findUnit,
+  elementMult, endTurn, enemies, feed, feedBlocker, growthBlocker, interceptor, offerCard, playCard, setMode, toBattle, unit as findUnit,
 } from "../engine/battle.ts";
 import {
-  CAMPAIGN_KEY, CAMPAIGN_RULES, EVENTS, RUN_RULES, SAVE_KEY, afterBattleAction, availableNodes, campaignFinishUpkeep, campaignRemove,
-  campaignRun, campaignTakeBonus, chooseEvent, closeCampaignRun, deserialize, deserializeCampaign, enterNode, finishReward, leaveNode,
+  CAMPAIGN_KEY, CAMPAIGN_RULES, EVENTS, RUN_RULES, SAVE_KEY, afterBattleAction, availableNodes, campaignAddToDeck, campaignFinishUpkeep,
+  campaignRemoveFromDeck, campaignRun, campaignTakeBonus, chooseEvent, closeCampaignRun, deserialize, deserializeCampaign, enterNode, finishReward, leaveNode,
   marketBuy, newCampaign, newRun, node, serialize, shrineAttune, shrineRemove, shrineRest, takeReward, useSpirit, type CampaignState,
   type GameMode, type RunState,
 } from "../engine/run.ts";
@@ -25,7 +25,9 @@ const ELEMENTS: Element[] = ["wood", "fire", "earth", "metal", "water"];
 interface Ui {
   run: RunState | null;
   campaign: CampaignState | null;
-  screen: "title" | "trine" | "game" | "campaign" | "upkeep";
+  screen: "title" | "trine" | "game" | "campaign" | "upkeep" | "deckedit";
+  offering: boolean; // choosing a card to offer for Qi
+  rewardRemove: boolean; // choosing a card to let go instead of a reward card
   trine: string;
   trineMode: GameMode;
   selectedCard: number | null; // card uid in hand awaiting a target
@@ -47,6 +49,8 @@ const ui: Ui = {
   screen: "title",
   trine: "fire",
   trineMode: "roguelike",
+  offering: false,
+  rewardRemove: false,
   selectedCard: null,
   selectedUnit: null,
   attacking: null,
@@ -117,7 +121,7 @@ const KEYWORD_NAME = (k: string) => KEYWORD_TEXT[k as keyof typeof KEYWORD_TEXT]
 function cardShortText(d: CardDef) {
   if (d.beast) {
     const b = BEASTS[d.beast];
-    return [...b.keywords.map(KEYWORD_NAME), ELEMENT_TRAIT[b.element].split(":")[1].trim()].join(" · ");
+    return beastAbility(d.beast)?.text ?? [...b.keywords.map(KEYWORD_NAME)].join(" · ");
   }
   return d.text;
 }
@@ -143,6 +147,8 @@ function tipFor(key: string): string {
     if (b) {
       lines.push(`<p class="tstats"><b>${b.atk}</b> ATK · <b>${b.hp}</b> HP · <b>${b.def}</b> DEF</p>`);
       lines.push(`<p class="dim">${STAGE_NAME[b.stage]} · ${ELEMENT_NAME[b.element]} · ${b.kind === "zodiac" ? `${cap(b.animal!)} line` : "Wanderer"}</p>`);
+      const ab = beastAbility(b.id);
+      if (ab) lines.push(`<p class="ability">${esc(ab.text)}${ab.when === "arrival" ? " <span class=\"dim\">(also when it evolves into this)</span>" : ""}</p>`);
       lines.push(`<ul>${b.keywords.map((k) => `<li>${esc(KEYWORD_TEXT[k])}</li>`).join("")}<li>${esc(ELEMENT_TRAIT[b.element])}</li></ul>`);
       if (LINES[b.line]?.[b.stage]) lines.push(`<p class="dim">Evolves when fed ${b.stage === 1 ? RULES.kitToAdept : RULES.adeptToSovereign} Qi${b.stage === 2 && b.kind === "zodiac" ? " (needs its Zodiac Seal)" : ""}.</p>`);
     } else {
@@ -162,7 +168,7 @@ function tipFor(key: string): string {
     return `<div class="thead"><b>${esc(u.name)}</b><span class="dim">${STAGE_NAME[u.stage]}</span></div>
       <p class="tstats"><b>${effectiveAtk(s, u)}</b> ATK · <b>${u.hp}/${u.maxHp}</b> HP · <b>${u.def}</b> DEF${u.block ? ` · ${u.block} block` : ""}</p>
       <p class="tkind">${u.mode === "guard" ? "🛡 Guard mode: DEF soaks up to half of each hit, and it protects its Keeper from direct attacks. It can't attack." : "⚔ Attack mode: can attack, and strikes back for half its ATK when hit."}</p>
-      ${grow}<ul>${u.keywords.map((k) => `<li>${esc(KEYWORD_TEXT[k])}</li>`).join("")}<li>${esc(ELEMENT_TRAIT[u.element])}</li>${statuses}</ul>
+      ${mine && beastAbility(u.defId) ? `<p class="ability">${esc(beastAbility(u.defId)!.text)}</p>` : ""}${grow}<ul>${u.keywords.map((k) => `<li>${esc(KEYWORD_TEXT[k])}</li>`).join("")}<li>${esc(ELEMENT_TRAIT[u.element])}</li>${statuses}</ul>
       ${!mine && u.intent ? `<p class="bad">Next: ${intentWords(s, u)}</p>` : ""}${b.epithet ? `<p class="dim"><i>${esc(b.epithet)}</i></p>` : ""}`;
   }
   if (kind === "rival" && s?.rival) {
@@ -264,6 +270,7 @@ function render() {
   if (ui.screen === "trine") html = renderTrine();
   else if (ui.screen === "campaign") html = renderCampaign();
   else if (ui.screen === "upkeep") html = renderUpkeep();
+  else if (ui.screen === "deckedit") html = renderDeckEdit();
   else if (ui.screen === "title" || !r) html = renderTitle();
   else {
     html = renderTop(r);
@@ -333,9 +340,9 @@ function renderCampaign() {
   const trine = TRINES.find((t) => t.id === c.trine)!;
   return `<main class="campaign"><h2>Campaign</h2>
     <p class="sub">${esc(trine.name)} · ${c.runs} run${c.runs === 1 ? "" : "s"} · ${c.wins} won · best: ${c.bestAct >= 3 ? "both Acts" : c.bestAct ? `Act ${c.bestAct}` : "—"}</p>
-    <ul class="plain"><li>Your deck carries from run to run (${c.deck.length} cards).</li><li>You keep your hand: ${RULES.handSize} cards to start a fight, then ${RULES.keepHandDraw} each turn (hand limit ${RULES.handLimit}).</li><li>After each run: let up to ${CAMPAIGN_RULES.removalsOnWin} (win) or ${CAMPAIGN_RULES.removalsOnLoss} (loss) cards go and take a legacy card.</li></ul>
+    <ul class="plain"><li>Your deck carries from run to run (${c.deck.length} cards).</li><li>You keep your hand: ${RULES.handSize} cards to start a fight, then ${RULES.keepHandDraw} each turn (hand limit ${RULES.handLimit}).</li><li>Every card you win joins your collection. Between runs, build the deck from it (${CAMPAIGN_RULES.minDeck}–${CAMPAIGN_RULES.maxDeck} cards) and take a legacy card.</li></ul>
     ${active ? `<button class="primary" data-action="continue">Continue campaign run</button>` : `<button class="primary" data-action="campaign-run">Start a run with this deck</button>`}
-    <button data-action="campaign-deck">View campaign deck</button>
+    ${active ? `<button data-action="campaign-deck">View campaign deck</button>` : `<button data-action="deck-edit">Build your deck (${c.deck.length} in deck · ${c.collection.length} owned)</button>`}
     <button data-action="found-campaign">Start a new campaign</button>
     <button data-action="to-title">Back</button></main>`;
 }
@@ -344,13 +351,49 @@ function renderUpkeep() {
   const c = ui.campaign;
   const u = c?.upkeep;
   if (!c || !u) return renderCampaign();
-  return `<main class="campaign upkeep"><h2>${u.result === "victory" ? "Tend the victorious deck" : "Tend your deck"}</h2>
-    <p class="sub">${u.added >= 0 ? `${u.added} card${u.added === 1 ? "" : "s"} joined` : `${-u.added} left`} your campaign deck this run. It now holds ${c.deck.length}.</p>
+  return `<main class="campaign upkeep"><h2>${u.result === "victory" ? "A victorious return" : "You return to camp"}</h2>
+    <p class="sub">${u.added} new card${u.added === 1 ? "" : "s"} joined your collection this run. Your deck holds ${c.deck.length}.</p>
     <h3>Take a legacy card</h3>
     <div class="tiles">${u.bonus.map((id) => cardTile(id, "upkeep-bonus", "", undefined, u.bonusTaken)).join("")}</div>
-    <h3>Let cards go (${u.removalsLeft} left, minimum ${CAMPAIGN_RULES.minDeck})</h3>
-    <div class="tiles">${c.deck.map((id, i) => cardTile(id, "upkeep-remove", `data-i="${i}"`, undefined, u.removalsLeft <= 0 || c.deck.length <= CAMPAIGN_RULES.minDeck)).join("")}</div>
-    <button class="primary" data-action="upkeep-done">Done</button></main>`;
+    <button class="primary" data-action="upkeep-edit">Build your deck</button>
+    <button data-action="upkeep-done">Done</button></main>`;
+}
+
+/** Groups a list of card ids into [id, count] pairs, beasts first. */
+function grouped(ids: string[]): [string, number][] {
+  const m = new Map<string, number>();
+  for (const id of ids) m.set(id, (m.get(id) ?? 0) + 1);
+  const order = (id: string) => ({ beast: 0, technique: 1, snare: 2, well: 3 })[cardDef(id).kind];
+  return [...m.entries()].sort((a, b) => order(a[0]) - order(b[0]) || cardDef(a[0]).name.localeCompare(cardDef(b[0]).name));
+}
+
+function renderDeckEdit() {
+  const c = ui.campaign;
+  if (!c) return renderCampaign();
+  const inDeck = grouped(c.deck);
+  const spare = new Map<string, number>();
+  for (const [id, n] of grouped(c.collection)) {
+    const left = n - c.deck.filter((x) => x === id).length;
+    if (left > 0) spare.set(id, left);
+  }
+  const row = (id: string, n: number, action: string, sign: string) => {
+    const d = cardDef(id);
+    const b = d.beast ? BEASTS[d.beast] : null;
+    return `<button class="drow k-${d.kind} el-${d.element ?? "none"}" data-action="${action}" data-id="${esc(id)}" data-tip="card:${esc(id)}">
+      <span class="dcost">${d.kind === "well" ? "Well" : costHtml(d.cost)}</span><b>${esc(d.name)}</b>
+      <small>${b ? `${b.atk}⚔ ${b.hp}♥ · ${esc(beastAbility(b.id)?.text ?? "")}` : esc(d.text)}</small><span class="dn">×${n}</span><span class="dsign">${sign}</span></button>`;
+  };
+  const kinds = (list: [string, number][]) => {
+    const count = (k: string) => list.filter(([id]) => cardDef(id).kind === k).reduce((n, [, x]) => n + x, 0);
+    return `${count("beast")} beasts · ${count("technique")} techniques · ${count("snare")} snares · ${count("well")} wells`;
+  };
+  return `<main class="deckedit"><h2>Build your deck</h2>
+    <p class="sub">Tap a card in your deck to take it out, or one from your collection to put it in. ${CAMPAIGN_RULES.minDeck}–${CAMPAIGN_RULES.maxDeck} cards. A thinner deck draws its best cards more often.</p>
+    <h3>Deck — ${c.deck.length} cards</h3><p class="dim small">${kinds(inDeck)}</p>
+    <div class="drows">${inDeck.map(([id, n]) => row(id, n, "deck-out", "−")).join("")}</div>
+    <h3>Collection (not in deck)</h3>
+    <div class="drows">${[...spare.entries()].map(([id, n]) => row(id, n, "deck-in", "+")).join("") || `<p class="dim">Every card you own is in the deck. Win more in your runs.</p>`}</div>
+    <button class="primary" data-action="deck-edit-done">Done</button></main>`;
 }
 
 function renderTop(r: RunState) {
@@ -513,7 +556,8 @@ function rivalHtml(s: BattleState) {
 function renderBattle(r: RunState) {
   const s = r.battle!;
   const sel = ui.selectedUnit !== null ? findUnit(s, ui.selectedUnit) : null;
-  const hint = ui.attacking !== null ? (s.rival && !directAttackBlocker(s) ? "Tap an enemy beast, or their Keeper, to attack." : "Tap an enemy beast to attack it.")
+  const hint = ui.offering ? "Tap a card in your hand to offer it for 1 wild Qi."
+    : ui.attacking !== null ? (s.rival && !directAttackBlocker(s) ? "Tap an enemy beast, or their Keeper, to attack." : "Tap an enemy beast to attack it.")
     : ui.selectedCard !== null ? "Tap a highlighted beast as the target."
     : ui.spiritIndex !== null ? "Tap one of your beasts."
     : s.turn !== "player" ? ""
@@ -564,7 +608,7 @@ function renderBattle(r: RunState) {
       <div class="snares">${Array.from({ length: s.snareSlots }, (_, i) => `<i class="snare ${s.snares[i] ? "set" : ""}" ${s.snares[i] ? `data-tip="card:${s.snares[i].card.id}"` : ""}>${s.snares[i] ? "罠" : ""}</i>`).join("")}</div>
       <div class="spirits">${r.spirits.map((id, i) => `<button class="spirit ${ui.spiritIndex === i ? "sel" : ""}" data-action="spirit" data-i="${i}" data-tip="spirit:${id}">${art(id, "sart")}</button>`).join("")}${Array.from({ length: RUN_RULES.maxSpirits - r.spirits.length }, () => `<i class="spirit empty"></i>`).join("")}</div>
     </div>
-    <section class="side player-side">${allies(s).map((u) => unitHtml(s, u)).join("") || `<p class="dim empty-side">Summon a beast from your hand.</p>`}</section>
+    <section class="side player-side five">${allies(s).map((u) => unitHtml(s, u)).join("") || `<p class="dim empty-side">Summon a beast from your hand.</p>`}</section>
     <div class="qi"><span>Qi</span>${qiHtml(s)}<span class="wells">Wells: ${s.wells.map((w) => ELEMENT_GLYPH[w]).join("") || "—"}</span></div>
     <p class="hint">${esc(hint)}</p>
     <section class="hand">${s.hand.map((c) => {
@@ -580,6 +624,7 @@ function renderBattle(r: RunState) {
       </button>`;
     }).join("")}</section>
     <div class="actions">
+      ${s.turn === "player" && s.phase === "main" ? `<button class="ghost offer ${ui.offering ? "on" : ""}" data-action="offer" ${s.offeredThisTurn || !s.hand.length ? "disabled" : ""} data-tip="text:${encodeURIComponent("Offer: once a turn, discard a card from your hand to gain 1 wild Qi.")}">⟲ Offer</button>` : ""}
       <span class="pile">Draw ${s.draw.length} · Discard ${s.discard.length}${s.keepHand ? ` · Hand ${s.hand.length}/${RULES.handLimit}` : ""}</span>
       ${s.turn === "player" && s.phase === "main" ? `<button class="ghost end2" data-action="end-turn">End turn</button>` : ""}
       ${mainBtn}
@@ -661,7 +706,8 @@ function renderReward(r: RunState) {
     <h2>${rw.chest ? "Treasure" : "Victory"}</h2>
     <p class="sub">+${rw.cash} strings of cash.${r.mode === "campaign" ? " Cards you take join your campaign deck for good." : ""}</p>
     ${chest}
-    ${rw.cards.length ? `<h3>Add a card to your deck</h3><div class="tiles">${rw.cards.map((id) => cardTile(id, "take-card", "", undefined, rw.taken.card)).join("")}</div>` : ""}
+    ${rw.cards.length ? `<h3>Add a card to your deck</h3><div class="tiles">${rw.cards.map((id) => cardTile(id, "take-card", "", undefined, rw.taken.card)).join("")}</div>
+      ${rw.taken.card ? "" : ui.rewardRemove ? `<h3>…or let one of your cards go</h3>${deckList(r, "reward-remove")}<button data-action="reward-remove-cancel">Back to the rewards</button>` : `<button class="wide" data-action="reward-remove-start">Instead, let a card go (thin your deck)</button>`}` : ""}
     ${rw.recruit ? `<h3>A calmed beast offers to join you</h3><div class="tiles">${cardTile(rw.recruit, "take-recruit", "", undefined, rw.taken.card)}</div>` : ""}
     ${rw.talisman ? `<h3>Talisman</h3><div class="tiles"><button class="ctile ${rw.taken.talisman ? "sold" : ""}" data-action="take-talisman" ${rw.taken.talisman ? "disabled" : ""}><div class="art glyph">✦</div><div class="ctxt"><b>${esc(TALISMANS[rw.talisman].name)}</b><small>${esc(TALISMANS[rw.talisman].text)}</small></div></button></div>` : ""}
     ${rw.seals ? `<h3>Claim a Zodiac Seal (choose one)</h3><div class="tiles">${rw.seals.map((a) => `<button class="ctile ${rw.taken.seal ? "sold" : ""}" data-action="take-seal" data-id="${a}" ${rw.taken.seal ? "disabled" : ""}><div class="art glyph seal">${ANIMAL_GLYPH[a]}</div><div class="ctxt"><b>${esc(TALISMANS[`seal-${a}`].name)}</b><small>${esc(TALISMANS[`seal-${a}`].text)}</small></div></button>`).join("")}</div>` : ""}
@@ -749,7 +795,10 @@ const HELP = `<h2>How to play</h2>
 <li><b>Details:</b> hover (desktop) or press and hold (phone) any card, beast or Keeper to read exactly what it does.</li>
 <li><b>Your turn has phases.</b> <b>1. Main:</b> play cards, raise one Well, set beast modes, feed Qi. <b>2. Battle:</b> attack with your ready beasts (no more cards). <b>3. End:</b> the enemy acts. Declaring an attack moves you into Battle.</li>
 <li><b>Qi:</b> 2 wild Qi (✦) each turn, plus 1 of its element from each Well you've raised this fight.</li>
-<li><b>Summon</b> beasts from your hand. They can't attack the turn they arrive (unless they have Haste).</li>
+<li><b>Summon</b> up to ${RULES.maxUnits} beasts. They can't attack the turn they arrive (unless they have Haste). Every beast has an ability: <b>Arrival</b> (when summoned, and again when it evolves), <b>Parting</b> (when it leaves the field) or <b>Each turn</b>.</li>
+<li><b>Offer:</b> once a turn, discard a card from your hand for 1 wild Qi.</li>
+<li><b>Block</b> protects through the next enemy turn, then fades at the start of yours.</li>
+<li><b>Deckbuilding:</b> after a fight you may let a card go instead of taking one. In Campaign every card you win joins your collection, and you build your deck from it between runs.</li>
 <li><b>Modes:</b> once per turn in Main, set a beast to <b>Attack</b> or <b>Guard</b>. Guard beasts can't attack, soak damage with their DEF (up to half of each hit) and stop every single-target attack from reaching their Keeper.</li>
 <li><b>Arrows</b> show what every enemy will attack next turn, and who you can hit while choosing a target.</li>
 <li><b>Wild beasts</b> show their intent. <b>Rival Keepers</b> (☠ elites and ♛ bosses) have HP, a deck and a hand (you can see how many cards). Bring their HP to 0. You can only attack them directly while <b>none of their beasts is in Guard mode</b>.</li>
@@ -767,6 +816,7 @@ function clearSelection() {
   ui.spiritIndex = null;
   ui.elementFor = null;
   ui.feedFor = null;
+  ui.offering = false;
 }
 
 function after(err: string | null) {
@@ -837,6 +887,10 @@ function onCardTap(uid: number) {
   const c = s.hand.find((x) => x.uid === uid);
   if (!c) return;
   const d = cardDef(c.id);
+  if (ui.offering) {
+    clearSelection();
+    return after(offerCard(s, uid));
+  }
   if (ui.selectedCard === uid) {
     ui.selectedCard = null;
     return render();
@@ -901,7 +955,17 @@ document.addEventListener("click", (ev) => {
       }
       return startRun("roguelike");
     case "to-upkeep": ui.screen = "upkeep"; return render();
-    case "upkeep-remove": return after2(campaignRemove(ui.campaign!, Number(el.dataset.i)));
+    case "upkeep-edit": ui.screen = "deckedit"; return render();
+    case "deck-edit": ui.screen = "deckedit"; return render();
+    case "deck-in": return after2(campaignAddToDeck(ui.campaign!, el.dataset.id!));
+    case "deck-out": return after2(campaignRemoveFromDeck(ui.campaign!, el.dataset.id!));
+    case "deck-edit-done":
+      if (ui.campaign?.upkeep) { campaignFinishUpkeep(ui.campaign); if (ui.run?.mode === "campaign") ui.run = null; }
+      ui.screen = "campaign"; save(); return render();
+    case "offer": { const on = !ui.offering; clearSelection(); ui.offering = on; return render(); }
+    case "reward-remove-start": ui.rewardRemove = true; return render();
+    case "reward-remove-cancel": ui.rewardRemove = false; return render();
+    case "reward-remove": ui.rewardRemove = false; return after(takeReward(r!, "remove", el.dataset.uid));
     case "upkeep-bonus": return after2(campaignTakeBonus(ui.campaign!, el.dataset.id!));
     case "upkeep-done": campaignFinishUpkeep(ui.campaign!); if (ui.run?.mode === "campaign") ui.run = null; ui.screen = "campaign"; save(); return render();
     case "help": ui.overlay = "help"; return render();
@@ -945,7 +1009,7 @@ document.addEventListener("click", (ev) => {
     case "take-talisman": return after(takeReward(r!, "talisman"));
     case "take-seal": return after(takeReward(r!, "seal", el.dataset.id));
     case "take-chest": return after(takeReward(r!, "chest", el.dataset.id));
-    case "finish-reward": finishReward(r!); return after(null);
+    case "finish-reward": ui.rewardRemove = false; finishReward(r!); return after(null);
     case "shrine-rest": ui.shrineMode = null; return after(shrineRest(r!));
     case "shrine-mode": ui.shrineMode = el.dataset.mode as "remove" | "attune"; ui.attuneCard = null; return render();
     case "shrine-back": ui.shrineMode = null; ui.attuneCard = null; return render();

@@ -6,7 +6,7 @@ import { Rng } from "../rng.ts";
 import type { BattleState, Element } from "../types.ts";
 import {
   RIVAL_KEEPER, allies, attackBlocker, beastAttack, canPay, directAttackBlocker, effectiveAtk, elementMult, endTurn, enemies, feed,
-  feedBlocker, playCard, setMode, toBattle,
+  feedBlocker, offerCard, playCard, setMode, toBattle,
 } from "./battle.ts";
 import {
   afterBattleAction, availableNodes, chooseEvent, EVENTS, enterNode, finishReward, leaveNode, marketBuy, shrineRemove, shrineRest,
@@ -30,6 +30,9 @@ export function botTurn(s: BattleState) {
   const needed = s.hand.map((c) => cardDef(c.id)).filter((d) => d.kind === "beast").map((d) => d.element);
   tryPlay((id) => id.startsWith("well-") && (!needed.length || needed.includes(id.slice(5) as Element)));
   tryPlay((id) => id.startsWith("well-"));
+  // Offer a second Well (only one can be raised a turn) for 1 Qi.
+  const spare = s.hand.find((c) => c.id.startsWith("well-"));
+  if (spare && s.wellPlayedThisTurn) offerCard(s, spare.uid);
   tryPlay((id) => cardDef(id).kind === "beast" && allies(s).length < s.maxUnits);
   tryPlay((id) => cardDef(id).kind === "snare" && s.snares.length < s.snareSlots);
   tryPlay((id) => { const d = cardDef(id); return d.kind === "technique" && d.target === "enemy"; }, () => (weakestEnemy() ? { uid: weakestEnemy().uid } : null));
