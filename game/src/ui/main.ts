@@ -136,7 +136,20 @@ function nextForm(u: Unit, el: Element | null): string | null {
 
 // ------------------------------------------------------------------ tooltips (hover on desktop, long-press on phones)
 
-function tipFor(key: string): string {
+/** A beast's history: its lore, habitat and the real folklore it draws on. `full` shows all of it. */
+function historyHtml(beastId: string, full: boolean) {
+  const b = BEASTS[beastId];
+  if (!b?.lore) return "";
+  if (!full) {
+    const first = b.lore.split(/(?<=[.!?])\s/)[0];
+    return `<p class="lore">${esc(first)}</p>`;
+  }
+  return `<div class="history"><h4>History</h4><p class="lore">${esc(b.lore)}</p>
+    ${b.habitat ? `<p class="dim"><b>Found:</b> ${esc(b.habitat)}</p>` : ""}
+    ${b.folklore ? `<p class="dim"><b>Folklore (${esc(b.folklore.region)}):</b> ${esc(b.folklore.tradition)}</p>` : ""}</div>`;
+}
+
+function tipFor(key: string, full = false): string {
   const [kind, ...rest] = key.split(":");
   const val = rest.join(":");
   const s = ui.run?.battle;
@@ -149,6 +162,7 @@ function tipFor(key: string): string {
       lines.push(`<p class="dim">${STAGE_NAME[b.stage]} · ${ELEMENT_NAME[b.element]} · ${b.kind === "zodiac" ? `${cap(b.animal!)} line` : "Wanderer"}</p>`);
       const ab = beastAbility(b.id);
       if (ab) lines.push(`<p class="ability">${esc(ab.text)}${ab.when === "arrival" ? " <span class=\"dim\">(also when it evolves into this)</span>" : ""}</p>`);
+      lines.push(historyHtml(b.id, full));
       lines.push(`<ul>${b.keywords.map((k) => `<li>${esc(KEYWORD_TEXT[k])}</li>`).join("")}<li>${esc(ELEMENT_TRAIT[b.element])}</li></ul>`);
       if (LINES[b.line]?.[b.stage]) lines.push(`<p class="dim">Evolves when fed ${b.stage === 1 ? RULES.kitToAdept : RULES.adeptToSovereign} Qi${b.stage === 2 && b.kind === "zodiac" ? " (needs its Zodiac Seal)" : ""}.</p>`);
     } else {
@@ -168,8 +182,8 @@ function tipFor(key: string): string {
     return `<div class="thead"><b>${esc(u.name)}</b><span class="dim">${STAGE_NAME[u.stage]}</span></div>
       <p class="tstats"><b>${effectiveAtk(s, u)}</b> ATK · <b>${u.hp}/${u.maxHp}</b> HP · <b>${u.def}</b> DEF${u.block ? ` · ${u.block} block` : ""}</p>
       <p class="tkind">${u.mode === "guard" ? "🛡 Guard mode: DEF soaks up to half of each hit, and it protects its Keeper from direct attacks. It can't attack." : "⚔ Attack mode: can attack, and strikes back for half its ATK when hit."}</p>
-      ${mine && beastAbility(u.defId) ? `<p class="ability">${esc(beastAbility(u.defId)!.text)}</p>` : ""}${grow}<ul>${u.keywords.map((k) => `<li>${esc(KEYWORD_TEXT[k])}</li>`).join("")}<li>${esc(ELEMENT_TRAIT[u.element])}</li>${statuses}</ul>
-      ${!mine && u.intent ? `<p class="bad">Next: ${intentWords(s, u)}</p>` : ""}${b.epithet ? `<p class="dim"><i>${esc(b.epithet)}</i></p>` : ""}`;
+      ${beastAbility(u.defId) ? `<p class="ability ${mine ? "" : "foe"}">${esc(beastAbility(u.defId)!.text)}</p>` : ""}${grow}<ul>${u.keywords.map((k) => `<li>${esc(KEYWORD_TEXT[k])}</li>`).join("")}<li>${esc(ELEMENT_TRAIT[u.element])}</li>${statuses}</ul>
+      ${!mine && u.intent ? `<p class="bad">Next: ${intentWords(s, u)}</p>` : ""}${b.epithet ? `<p class="dim"><i>${esc(b.epithet)}</i></p>` : ""}${historyHtml(u.defId, full)}`;
   }
   if (kind === "rival" && s?.rival) {
     const r = s.rival;
@@ -192,7 +206,7 @@ document.body.appendChild($tip);
 let tipPinned = false;
 
 function showTip(el: HTMLElement, pinned: boolean) {
-  const html = tipFor(el.dataset.tip!);
+  const html = tipFor(el.dataset.tip!, pinned);
   if (!html) return;
   $tip.innerHTML = html + (pinned ? `<p class="tclose">Tap anywhere to close</p>` : "");
   $tip.hidden = false;
@@ -781,10 +795,10 @@ function renderOverlay() {
   else if (o === "help") body = HELP;
   else if (typeof o === "object" && o.kind === "card") {
     const d = cardDef(o.id);
-    body = `${d.kind === "well" ? "" : art(cardArtKey(d), "big-art")}<div class="tipbody">${tipFor(`card:${o.id}`)}</div>`;
+    body = `${d.kind === "well" ? "" : art(cardArtKey(d), "big-art")}<div class="tipbody">${tipFor(`card:${o.id}`, true)}</div>`;
   } else if (typeof o === "object" && o.kind === "unit" && r?.battle) {
     const u = findUnit(r.battle, o.uid);
-    if (u) body = `${art(BEASTS[u.defId].art, "big-art")}<div class="tipbody">${tipFor(`unit:${u.uid}`)}</div>`;
+    if (u) body = `${art(BEASTS[u.defId].art, "big-art")}<div class="tipbody">${tipFor(`unit:${u.uid}`, true)}</div>`;
   }
   return `<div class="overlay" data-action="close-overlay"><div class="panel" data-stop>${body}<button class="primary" data-action="close-overlay">Close</button></div></div>`;
 }
@@ -795,7 +809,9 @@ const HELP = `<h2>How to play</h2>
 <li><b>Details:</b> hover (desktop) or press and hold (phone) any card, beast or Keeper to read exactly what it does.</li>
 <li><b>Your turn has phases.</b> <b>1. Main:</b> play cards, raise one Well, set beast modes, feed Qi. <b>2. Battle:</b> attack with your ready beasts (no more cards). <b>3. End:</b> the enemy acts. Declaring an attack moves you into Battle.</li>
 <li><b>Qi:</b> 2 wild Qi (✦) each turn, plus 1 of its element from each Well you've raised this fight.</li>
-<li><b>Summon</b> up to ${RULES.maxUnits} beasts. They can't attack the turn they arrive (unless they have Haste). Every beast has an ability: <b>Arrival</b> (when summoned, and again when it evolves), <b>Parting</b> (when it leaves the field) or <b>Each turn</b>.</li>
+<li><b>Summon</b> up to ${RULES.maxUnits} beasts. They can't attack the turn they arrive (unless they have Haste). Every line of beasts has its own ability: <b>Arrival</b> (when summoned, and again when it evolves), <b>Parting</b> (when it leaves the field), <b>Each turn</b>, <b>Strike</b> (each time it attacks) or <b>On calming a foe</b>. Enemy beasts use theirs too.</li>
+<li><b>Breaking a guard:</b> when your attack calms a rival's guarding beast, the leftover damage hits their Keeper.</li>
+<li><b>History:</b> press and hold a card (or tap Info) to read its lore and the folklore it comes from.</li>
 <li><b>Offer:</b> once a turn, discard a card from your hand for 1 wild Qi.</li>
 <li><b>Block</b> protects through the next enemy turn, then fades at the start of yours.</li>
 <li><b>Deckbuilding:</b> after a fight you may let a card go instead of taking one. In Campaign every card you win joins your collection, and you build your deck from it between runs.</li>

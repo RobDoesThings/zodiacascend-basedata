@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ANIMALS, BEASTS, CARDS, ENCOUNTERS, LINES, cardDef, kitOf } from "../src/content.ts";
+import { ANIMALS, BEASTS, CARDS, ENCOUNTERS, LINES, beastAbility, cardDef, kitOf } from "../src/content.ts";
 import {
   RIVAL_KEEPER, allies, beastAttack, canPay, createBattle, directAttackBlocker, elementMult, endTurn, enemies, feed, feedBlocker,
   offerCard, playCard, setMode,
@@ -250,4 +250,45 @@ test("you can offer one card a turn for 1 Qi, and field five beasts", () => {
   assert.equal(s.qi.wild, q + 1);
   assert.match(offerCard(s, handCard(s, "shield")) ?? "", /one card a turn/);
   assert.equal(s.maxUnits, 5);
+});
+
+test("every beast line has its own ability, and every beast has a history", () => {
+  const texts = new Set<string>();
+  for (const [line, ids] of Object.entries(LINES)) {
+    const ab = beastAbility(ids[0]);
+    assert.ok(ab, `${line} has an ability`);
+    texts.add(`${ab!.when}:${JSON.stringify(ab!.effects.map((e) => e.kind))}`);
+    for (const id of ids) assert.ok(BEASTS[id].lore, `${id} has lore`);
+  }
+  assert.ok(texts.size >= 40, `abilities are varied (${texts.size} distinct)`);
+});
+
+test("breaking a rival's guard carries leftover damage to their Keeper", () => {
+  const s = battle(["spark"], { encounter: "sickle" });
+  const guard = enemies(s)[0];
+  guard.mode = "guard"; guard.hp = 1; guard.block = 0; guard.def = 0;
+  const tiger = kitOf("tiger", "fire");
+  s.hand.push(card(`beast:${tiger}`));
+  s.qi.wild = 3;
+  playCard(s, s.hand.find((c) => c.id === `beast:${tiger}`)!.uid);
+  const t = allies(s)[0];
+  t.summonedThisTurn = false; t.atk = 9;
+  const hp = s.rival!.hp;
+  assert.equal(beastAttack(s, t.uid, guard.uid), null);
+  assert.ok(s.rival!.hp < hp, "overflow reached the Keeper");
+});
+
+test("enemy beasts use their abilities too", () => {
+  const s = battle(["spark"], { encounter: "foxfire" }); // Fox Ember: Strike: Burn its target
+  const fox = enemies(s).find((e) => e.defId === "fox-ember")!;
+  const buffalo = kitOf("buffalo", "earth");
+  s.hand.push(card(`beast:${buffalo}`));
+  s.qi.wild = 3;
+  playCard(s, s.hand.find((c) => c.id === `beast:${buffalo}`)!.uid);
+  const b = allies(s)[0];
+  b.hp = b.maxHp = 99;
+  fox.intent = { kind: "attack", amount: 2, times: 1, target: b.uid };
+  for (const e of enemies(s)) if (e !== fox) e.intent = { kind: "guard", amount: 1, times: 1 };
+  endTurn(s);
+  assert.ok(s.log.some((l) => l.text.startsWith("Fox Ember — Strike")), "the fox's Strike ability fired");
 });

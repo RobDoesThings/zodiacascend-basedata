@@ -39,29 +39,55 @@ export interface BeastDef {
   keywords: Keyword[];
   mythical?: boolean;
   art: string; // image key
+  /** Its history, from the Zodiac Ascendant bestiary. */
+  lore?: string;
+  habitat?: string;
+  /** The real folklore it draws on: region and tradition. */
+  folklore?: { region: string; tradition: string };
 }
 
-/** A beast's own effect, like a battlecry or deathrattle. */
+/** A beast's own effect, like a battlecry or deathrattle. "Foes" are the other side's beasts. */
 export type AbilityEffect =
   | { kind: "hit-weakest"; amount: number }
   | { kind: "hit-strongest"; amount: number }
   | { kind: "hit-all"; amount: number }
+  | { kind: "volley"; amount: number } // N hits of 1 on random foes
+  | { kind: "execute"; amount: number } // calm the weakest foe if its HP is at most N
+  | { kind: "hit-keeper"; amount: number } // the opposing Keeper (or the strongest foe if there is none)
+  | { kind: "splash"; amount: number } // strike only: every other foe
   | { kind: "draw"; amount: number }
+  | { kind: "draw-beast"; amount: number }
   | { kind: "qi"; amount: number }
+  | { kind: "qi-element"; amount: number }
   | { kind: "block-allies"; amount: number }
   | { kind: "heal-allies"; amount: number }
+  | { kind: "shield-weakest"; amount: number }
+  | { kind: "fortify"; amount: number } // this beast gains block
+  | { kind: "mend-self"; amount: number }
+  | { kind: "grow"; amount: number } // this beast gains ATK for the fight
+  | { kind: "guard-self" }
+  | { kind: "cleanse" }
+  | { kind: "ready" }
   | { kind: "keeper-block"; amount: number }
   | { kind: "heal-keeper"; amount: number }
   | { kind: "status-strongest"; status: Status; amount: number }
   | { kind: "status-all"; status: Status; amount: number }
+  | { kind: "status-target"; status: Status; amount: number } // strike only
+  | { kind: "weaken"; amount: number } // strongest foe loses ATK
+  | { kind: "weaken-all"; amount: number }
+  | { kind: "weaken-target"; amount: number } // strike only
   | { kind: "rally"; amount: number }
   | { kind: "recall"; amount: number }
+  | { kind: "feed-ally"; amount: number }
   | { kind: "call"; beast: string; amount: number };
 
 export interface Ability {
-  /** arrival: when summoned or when it evolves. parting: when it leaves the field. turn: start of your turn. */
-  when: "arrival" | "parting" | "turn";
-  effect: AbilityEffect;
+  /**
+   * arrival: when summoned or when it evolves into this form. parting: when it leaves the field.
+   * turn: at the start of its side's turn. strike: each time it attacks. calm: when its attack calms a foe.
+   */
+  when: "arrival" | "parting" | "turn" | "strike" | "calm";
+  effects: AbilityEffect[];
   text: string;
 }
 

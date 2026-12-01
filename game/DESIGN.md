@@ -368,3 +368,22 @@ the bot.
 - **Deckbuilding:** a card reward can instead remove a card from your deck. In Campaign, every card
   you win joins a **collection**, and between runs a deck editor lets you build a 10–30 card deck
   from it (cards you take out stay in the collection).
+
+## 17. Round 4: a unique ability per line, history on every card, harder battles
+
+- **87 unique abilities** (`game/src/abilities.ts`): every evolution line, 60 zodiac and 27
+  Wanderer, has its own, growing by stage. Triggers: **Arrival** (summoned or evolved into),
+  **Parting**, **Each turn**, **Strike** (each time it attacks) and **On calming a foe**. Effects
+  include execute, volley, splash, hitting the opposing Keeper, weakening, cleansing, readying
+  fresh summons, drawing beasts, feeding allies Qi, calling kin and more. Each animal keeps its
+  temperament and each element plays differently: the Wood Tiger pounces on the weakest, the Earth
+  Tiger finishes off a wounded foe, the Metal Tiger grows with every strike.
+- **Enemies use abilities too**, on summon, on strike, each turn and when calmed. Rival Keepers draw
+  and gain Qi from theirs.
+- **History on every card:** each beast's lore, habitat and the folklore it draws on, from the
+  bestiary. Hover for the first line; press and hold, or tap Info, for the full history.
+- **Breaking a guard:** when your attack calms a rival's guarding beast, the leftover damage
+  carries through to their Keeper.
+- **Harder, punchier fights:** base ATK up by about 1.5× for every beast (Kit 3, Adept 6, Sovereign
+  10). Wild packs are tougher (HP ×4.2), Act 2 even more so, and rival champions and Keepers have
+  more HP. Bot win rate: about 39% roguelike (from 47%), about 13% for a first Campaign run.

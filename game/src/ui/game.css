@@ -266,3 +266,10 @@ button.wide { width: 100%; margin-top: 8px; }
 .drow .dsign { grid-row: 1 / 3; grid-column: 4; font: 700 20px var(--sans); color: var(--gold); }
 .deckedit > .primary { width: 100%; margin-top: 14px; }
 .small { font-size: 12px; }
+
+/* history */
+.lore { font-family: var(--serif); font-size: 15px; font-style: italic; color: #e8d7a8; }
+.history { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 6px; }
+.history h4 { margin: 0 0 4px; font: 600 14px var(--serif); color: var(--gold); letter-spacing: .05em; }
+.ability.foe { color: #ffb0a5; }
+.tip.pinned { max-height: 80dvh; overflow: auto; }

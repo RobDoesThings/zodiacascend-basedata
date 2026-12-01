@@ -101,14 +101,14 @@ export function createBattle(setup: BattleSetup): BattleState {
 
 /** Enemy toughness by tier and act. Tuned with the bot simulator (npm run game:sim). */
 export const ENEMY_SCALE = {
-  common: { hp: 3.6, atk: 2 },
+  common: { hp: 4.2, atk: 2 },
   elite: { hp: 5, atk: 3 },
   boss: { hp: 6, atk: 3 },
-  act2: { hp: 1.2, atk: 2 },
+  act2: { hp: 1.3, atk: 2 },
   bossPhase2Hp: 5,
   /** Beasts fielded by rival Keepers: champions (on the field at the start) and the beasts they summon. */
-  champion: { hp: 2.5, atk: 1 },
-  rivalBeast: { hp: 1.7, atk: 1 },
+  champion: { hp: 2.8, atk: 2 },
+  rivalBeast: { hp: 1.8, atk: 1 },
   rivalAct2: { hp: 1.2, atk: 1 },
 };
 
@@ -245,10 +245,7 @@ function startPlayerTurn(s: BattleState) {
     drawCards(s, Math.max(0, Math.min(n, RULES.handLimit - s.hand.length)));
   } else drawCards(s, RULES.handSize + s.inkDraw);
   s.inkDraw = 0;
-  for (const u of allies(s)) {
-    const ab = beastAbility(u.defId);
-    if (ab?.when === "turn") runAbility(s, u, ab);
-  }
+  for (const u of allies(s)) if (unit(s, u.uid)) trigger(s, u, "turn");
   for (const e of enemies(s)) e.intent = s.rival ? rivalIntent(s, e) : makeIntent(s, e);
 }
 
@@ -366,12 +363,16 @@ function summon(s: BattleState, beastId: string, card: CardInstance) {
   if (s.talismans.includes("red-thread")) for (const a of allies(s)) a.block += 1;
   s.units.push(u);
   log(s, `You summon ${u.name}.`, "good");
-  const ab = beastAbility(beastId);
-  if (ab?.when === "arrival") runAbility(s, u, ab);
+  trigger(s, u, "arrival");
 }
 
 /** A beast called by an ability: it has no card, so it simply leaves when calmed. */
-function summonToken(s: BattleState, beastId: string) {
+function summonToken(s: BattleState, beastId: string, side: Unit["side"]) {
+  if (side === "enemy") {
+    const n = addEnemy(s, beastId, { id: "rival", act: s.act, tier: s.rival ? "elite" : "common", enemies: [] }, true);
+    if (n) log(s, `${n.name} answers the call.`, "bad");
+    return;
+  }
   if (allies(s).length >= s.maxUnits) return;
   const b = BEASTS[beastId];
   s.units.push({
@@ -383,37 +384,115 @@ function summonToken(s: BattleState, beastId: string) {
   log(s, `${b.name} answers the call.`, "good");
 }
 
-/** Runs a beast's Arrival / Parting / Each-turn ability. Damage uses the beast's element. */
-export function runAbility(s: BattleState, u: Unit, ab: Ability) {
-  const e = ab.effect;
-  const foes = enemies(s);
-  const strongest = () => [...enemies(s)].sort((a, b) => b.atk - a.atk || b.hp - a.hp)[0];
-  const weakest = () => [...enemies(s)].sort((a, b) => a.hp - b.hp)[0];
-  log(s, `${u.name} — ${ab.text}`, "info");
-  switch (e.kind) {
-    case "hit-weakest": { const t = weakest(); if (t) damage(s, t, e.amount, u.element, null); break; }
-    case "hit-strongest": { const t = strongest(); if (t) damage(s, t, e.amount, u.element, null); break; }
-    case "hit-all": for (const t of foes) if (unit(s, t.uid)) damage(s, t, e.amount, u.element, null); break;
-    case "draw":
-      if (s.turn === "player") drawCards(s, e.amount);
-      else s.inkDraw += e.amount; // a beast that falls on the enemy turn: you draw next turn
-      break;
-    case "qi": s.qi.wild += e.amount; break;
-    case "block-allies": for (const a of allies(s)) a.block += e.amount; break;
-    case "heal-allies": for (const a of allies(s)) heal(a, e.amount); break;
-    case "keeper-block": s.keeperBlock += e.amount; break;
-    case "heal-keeper": s.keeperHp = Math.min(s.keeperMaxHp, s.keeperHp + e.amount); break;
-    case "status-strongest": { const t = strongest(); if (t) addStatus(t, e.status, e.amount); break; }
-    case "status-all": for (const t of foes) addStatus(t, e.status, e.amount); break;
-    case "rally": for (const a of allies(s)) if (a.uid !== u.uid) a.atk += e.amount; break;
-    case "recall":
-      for (let i = 0; i < e.amount; i++) {
-        const idx = s.discard.findIndex((c) => cardDef(c.id).kind === "technique");
-        if (idx < 0) break;
-        s.hand.push(...s.discard.splice(idx, 1));
+/** Fires a beast's ability if it has one with this trigger. `target` is the beast it struck or calmed. */
+export function trigger(s: BattleState, u: Unit, when: Ability["when"], target?: Unit) {
+  const ab = beastAbility(u.defId);
+  if (ab?.when === when && !s.outcome) runAbility(s, u, ab, target);
+}
+
+/**
+ * Runs a beast's ability for whichever side it is on. Damage uses the beast's element. Card effects
+ * (draw, Qi, recall) work for you, and for a rival Keeper as their own draw and Qi.
+ */
+export function runAbility(s: BattleState, u: Unit, ab: Ability, target?: Unit) {
+  const mine = u.side === "player";
+  const side = () => s.units.filter((x) => x.side === u.side);
+  const foes = () => s.units.filter((x) => x.side !== u.side);
+  const strongest = () => [...foes()].sort((a, b) => b.atk - a.atk || b.hp - a.hp)[0];
+  const weakest = () => [...foes()].sort((a, b) => a.hp - b.hp)[0];
+  const rng = rngOf(s);
+  log(s, `${u.name} — ${ab.text}`, mine ? "good" : "bad");
+  for (const e of ab.effects) {
+    if (s.turn === "over") return;
+    switch (e.kind) {
+      case "hit-weakest": { const t = weakest(); if (t) damage(s, t, e.amount, u.element, null); break; }
+      case "hit-strongest": { const t = strongest(); if (t) damage(s, t, e.amount, u.element, null); break; }
+      case "hit-all": for (const t of foes()) if (unit(s, t.uid)) damage(s, t, e.amount, u.element, null); break;
+      case "splash": for (const t of foes()) if (t.uid !== target?.uid && unit(s, t.uid)) damage(s, t, e.amount, u.element, null); break;
+      case "volley":
+        for (let i = 0; i < e.amount; i++) {
+          const list = foes();
+          if (!list.length) break;
+          damage(s, rng.pick(list), 1, null, null);
+        }
+        break;
+      case "execute": {
+        const t = weakest();
+        if (t && t.hp <= e.amount && !t.isBoss) {
+          log(s, `${u.name} finishes ${t.name}.`, mine ? "good" : "bad");
+          t.hp = 0;
+          remove(s, t);
+        }
+        break;
       }
-      break;
-    case "call": for (let i = 0; i < e.amount; i++) summonToken(s, e.beast); break;
+      case "hit-keeper":
+        if (mine) {
+          if (s.rival) damageRival(s, e.amount);
+          else { const t = strongest(); if (t) damage(s, t, e.amount, u.element, null); }
+        } else damageKeeper(s, e.amount, null);
+        break;
+      case "draw":
+        if (mine) {
+          if (s.turn === "player") drawCards(s, e.amount);
+          else s.inkDraw += e.amount; // a beast that falls on the enemy turn: you draw next turn
+        } else if (s.rival) for (let i = 0; i < e.amount && s.rival.deck.length; i++) s.rival.hand.push(s.rival.deck.pop()!);
+        break;
+      case "draw-beast":
+        if (mine) for (let i = 0; i < e.amount; i++) {
+          const idx = s.draw.findIndex((c) => cardDef(c.id).kind === "beast");
+          if (idx < 0) break;
+          s.hand.push(...s.draw.splice(idx, 1));
+        }
+        break;
+      case "qi":
+      case "qi-element":
+        if (mine) {
+          if (e.kind === "qi") s.qi.wild += e.amount;
+          else s.qi[u.element] += e.amount;
+        } else if (s.rival) s.rival.qi += e.amount;
+        break;
+      case "block-allies": for (const a of side()) a.block += e.amount; break;
+      case "heal-allies": for (const a of side()) heal(a, e.amount); break;
+      case "shield-weakest": { const a = [...side()].sort((x, y) => x.hp / x.maxHp - y.hp / y.maxHp)[0]; if (a) a.block += e.amount; break; }
+      case "fortify": u.block += e.amount; break;
+      case "mend-self": heal(u, e.amount); break;
+      case "grow": u.atk += e.amount; break;
+      case "guard-self": u.mode = "guard"; break;
+      case "cleanse": for (const a of side()) for (const k of ["burn", "poison", "soak", "stun", "root"] as const) delete a.statuses[k]; break;
+      case "ready": for (const a of side()) a.summonedThisTurn = false; break;
+      case "keeper-block":
+        if (mine) s.keeperBlock += e.amount;
+        else for (const a of side()) a.block += Math.ceil(e.amount / 2);
+        break;
+      case "heal-keeper":
+        if (mine) s.keeperHp = Math.min(s.keeperMaxHp, s.keeperHp + e.amount);
+        else if (s.rival) s.rival.hp = Math.min(s.rival.maxHp, s.rival.hp + e.amount);
+        else for (const a of side()) heal(a, e.amount);
+        break;
+      case "status-strongest": { const t = strongest(); if (t) addStatus(t, e.status, e.amount); break; }
+      case "status-all": for (const t of foes()) addStatus(t, e.status, e.amount); break;
+      case "status-target": if (target && unit(s, target.uid)) addStatus(target, e.status, e.amount); break;
+      case "weaken": { const t = strongest(); if (t) t.atk = Math.max(1, t.atk - e.amount); break; }
+      case "weaken-all": for (const t of foes()) t.atk = Math.max(1, t.atk - e.amount); break;
+      case "weaken-target": if (target && unit(s, target.uid)) target.atk = Math.max(1, target.atk - e.amount); break;
+      case "rally": for (const a of side()) if (a.uid !== u.uid) a.atk += e.amount; break;
+      case "recall":
+        if (mine) for (let i = 0; i < e.amount; i++) {
+          const idx = s.discard.findIndex((c) => cardDef(c.id).kind === "technique");
+          if (idx < 0) break;
+          s.hand.push(...s.discard.splice(idx, 1));
+        }
+        break;
+      case "feed-ally": {
+        const others = side().filter((a) => a.uid !== u.uid);
+        if (mine) {
+          const a = others.filter((x) => !growthBlocker(s, x)).sort((x, y) => y.stage - x.stage || y.ascension - x.ascension)[0];
+          if (a) gainAscension(s, a, e.amount);
+        } else for (const a of others) a.atk += 1;
+        break;
+      }
+      case "call": for (let i = 0; i < e.amount; i++) summonToken(s, e.beast, u.side); break;
+    }
   }
   checkOutcome(s);
 }
@@ -660,8 +739,7 @@ export function evolve(s: BattleState, u: Unit) {
   const stageName = n.stage === 3 ? "Sovereign" : n.stage === 2 ? (n.kind === "zodiac" ? "Adept" : "Elder") : "Kit";
   log(s, `${from} evolves into ${n.name}${n.epithet ? `, ${n.epithet}` : ""}! (${stageName}, ${ELEMENT_NAME[n.element]})`, "evolve");
   s.fx.push({ kind: "evolve", uid: u.uid, text: n.name });
-  const ab = beastAbility(nextId);
-  if (ab?.when === "arrival") runAbility(s, u, ab);
+  trigger(s, u, "arrival");
 }
 
 // ------------------------------------------------------------------ combat core
@@ -673,9 +751,18 @@ function strike(s: BattleState, a: Unit, t: Unit, isPlayerAttack: boolean) {
   a.firstHitDone = true;
   dmg = Math.round(dmg);
   const firstStrike = a.keywords.includes("dawn");
+  const guarding = t.mode === "guard";
+  const soak = t.hp + t.block + (guarding ? Math.min(t.def + (t.keywords.includes("ward") ? 2 : 0), Math.floor(dmg / 2)) : 0);
   damage(s, t, dmg, a.element, a);
   const targetAlive = !!unit(s, t.uid);
   if (targetAlive) onHit(s, a, t);
+  // Breaking a guard: the damage left over after calming a guarding beast hits its Keeper.
+  if (!targetAlive && guarding && isPlayerAttack && s.rival && dmg > soak) {
+    log(s, `${a.name} breaks the guard: ${dmg - soak} carries through to ${s.rival.name}!`, "good");
+    damageRival(s, dmg - soak);
+  }
+  if (unit(s, a.uid)) trigger(s, a, targetAlive ? "strike" : "calm", t);
+  if (!targetAlive && unit(s, a.uid) && beastAbility(a.defId)?.when === "strike") trigger(s, a, "strike", t);
   // Counterattack: the defender strikes back for half its ATK if it is in Attack mode and able.
   // Dawn (first strike) only matters when the target survives: then it still counters.
   void firstStrike;
@@ -736,6 +823,7 @@ function bossEvolve(s: BattleState, t: Unit) {
   if (t.phase2?.length) t.pattern = t.phase2;
   log(s, `${from} ascends into ${n.name}${n.epithet ? `, ${n.epithet}` : ""}!`, "evolve");
   s.fx.push({ kind: "evolve", uid: t.uid, text: n.name });
+  trigger(s, t, "arrival");
 }
 
 function damageRival(s: BattleState, n: number) {
@@ -750,10 +838,10 @@ function remove(s: BattleState, t: Unit) {
     s.calmed.push({ defId: t.defId, recruitable: !!t.recruitable });
     log(s, `${t.name} is calmed.`, "good");
     s.fx.push({ kind: "calm", uid: t.uid });
+    trigger(s, t, "parting");
   } else {
     log(s, `${t.name} is exhausted and leaves the field.`, "bad");
-    const ab = beastAbility(t.defId);
-    if (ab?.when === "parting") runAbility(s, t, ab);
+    trigger(s, t, "parting");
     // Evolution resets after it leaves: the card goes back as it was printed.
     if (t.cardUid !== undefined && t.cardId) {
       const card = { uid: t.cardUid, id: t.cardId };
@@ -827,6 +915,8 @@ export function endTurn(s: BattleState): string | null {
 function enemyTurn(s: BattleState) {
   // Block enemies gained on their last turn protected them through yours; it fades now.
   for (const e of enemies(s)) e.block = 0;
+  for (const e of [...enemies(s)]) if (unit(s, e.uid)) trigger(s, e, "turn");
+  if (isOver(s)) return;
   for (const e of [...enemies(s)]) {
     if (!unit(s, e.uid) || isOver(s)) continue;
     const intent = e.intent;
@@ -881,6 +971,7 @@ function enemyTurn(s: BattleState) {
           n.intent = undefined;
           log(s, `${e.name} calls ${n.name}.`, "bad");
           springSnares(s, "enemy-summon", n);
+          if (unit(s, n.uid)) trigger(s, n, "arrival");
         }
         break;
       }
@@ -932,6 +1023,7 @@ function rivalMain(s: BattleState) {
     if (u) {
       log(s, `${r.name} summons ${u.name}.`, "bad");
       springSnares(s, "enemy-summon", u);
+      if (unit(s, u.uid)) trigger(s, u, "arrival");
       if (isOver(s)) return;
     }
   }
@@ -1006,6 +1098,8 @@ function enemyAttack(s: BattleState, e: Unit, amount: number, targetUid: number)
   if (!target) {
     damageKeeper(s, amount, e);
     log(s, `${e.name} attacks you for ${amount}.`, "bad");
+    checkOutcome(s);
+    if (unit(s, e.uid)) trigger(s, e, "strike");
   } else {
     strikeFlat(s, e, target, amount);
   }
@@ -1022,6 +1116,8 @@ function strikeFlat(s: BattleState, e: Unit, t: Unit, amount: number) {
     const back = Math.round(Math.ceil(effectiveAtk(s, t) * RULES.counterFraction) * elementMult(t.element, e.element));
     if (back > 0) damage(s, e, back, t.element, t);
   }
+  if (unit(s, e.uid)) trigger(s, e, alive ? "strike" : "calm", t);
+  if (!alive && unit(s, e.uid) && beastAbility(e.defId)?.when === "strike") trigger(s, e, "strike", t);
 }
 
 function springSnares(s: BattleState, trigger: "enemy-summon", subject: Unit) {
